@@ -76,8 +76,12 @@ async function refreshProjects() {
 async function refreshTree() {
   treeData.value = []
   if (!store.projectId) return
-  const root = await api.files(store.projectId, '.')
-  treeData.value = toTreeOptions(root.children)
+  try {
+    const root = await api.files(store.projectId, '.')
+    treeData.value = toTreeOptions(root.children)
+  } catch {
+    /* 项目刚被删除等场景：树留空即可，不让异常中断调用方 */
+  }
 }
 
 async function selectProject(id: string) {
@@ -89,11 +93,25 @@ async function selectProject(id: string) {
 }
 
 async function removeProject(p: Project) {
-  await api.deleteProject(p.id)
+  await api.deleteProject(p.id) // 后端连带删对话档案/产物/子进程
+  const next = projects.value.find((x) => x.id !== p.id)?.id ?? ''
   if (store.projectId === p.id) {
-    store.setProject(projects.value.find((x) => x.id !== p.id)?.id ?? '')
+    // 先切上下文再刷新列表，避免 refreshTree 打到已删除的项目上
+    store.setProject(next)
+    selectedKeys.value = []
+    if (!store.streaming) {
+      if (next) await store.loadConversation(next)
+      else {
+        store.turns = []
+        store.flowNodes = []
+        store.flowEdges = []
+        store.sessionId = crypto.randomUUID()
+      }
+    }
   }
   await refreshProjects()
+  refreshTree()
+  refreshProcessed()
 }
 
 function toTreeOptions(children: { name: string; path: string; is_dir: boolean }[], src: 'proj' | 'proc' = 'proj'): TreeOption[] {
