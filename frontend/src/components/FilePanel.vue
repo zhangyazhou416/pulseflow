@@ -213,7 +213,7 @@ onMounted(async () => {
             <template #trigger>
               <NButton class="proj-del" quaternary size="tiny" @click.stop>删除</NButton>
             </template>
-            只从列表移除「{{ p.name }}」，不会删除工作区里的文件。确认？
+            将删除项目「{{ p.name }}」{{ p.processed?.length ? `及其 ${p.processed.length} 个处理产物目录（processed_*）` : '（无处理产物）' }}；项目目录里的数据文件保留。确认？
           </NPopconfirm>
         </div>
         <div v-if="projects.length === 0" class="empty-hint">

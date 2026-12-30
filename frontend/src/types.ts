@@ -3,6 +3,8 @@ export interface Project {
   name: string
   workspace: string
   created_at: string
+  /** 本项目对话期间产生的 processed_xxx 目录名，删项目时连带清理 */
+  processed?: string[]
 }
 
 export interface FileEntry {

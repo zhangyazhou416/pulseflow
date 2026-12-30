@@ -85,9 +85,9 @@ async def post_project(body: ProjectBody):
 
 
 @app.delete("/api/projects/{project_id}")
-async def remove_project(project_id: str):
-    projects.delete_project(project_id)
-    return {"ok": True}
+async def remove_project(project_id: str, purge: bool = Query(True)):
+    removed = projects.delete_project(project_id, purge_processed=purge)
+    return {"ok": True, "removed_processed": removed}
 
 
 @app.get("/api/projects/{project_id}/files")
@@ -183,11 +183,20 @@ async def chat(body: ChatBody):
         queue.put_nowait(event)
 
     async def worker() -> None:
+        # 归账：本轮对话期间新出现的 processed 目录记到项目名下，
+        # 删项目时才能连带清理（psrmcp 会话是全局的，自己不知道归属）。
+        before = {d.name for d in projects.list_processed_dirs()}
         try:
             await run_turn(body.history, _project_summary(body.project_id), emit)
         except Exception as exc:  # noqa: BLE001 - every failure must reach the UI
             queue.put_nowait({"type": "error", "message": str(exc)})
         finally:
+            if body.project_id:
+                after = {d.name for d in projects.list_processed_dirs()}
+                try:
+                    projects.attach_processed(body.project_id, sorted(after - before))
+                except Exception:  # noqa: BLE001 - 归账失败不影响对话
+                    logging.exception("attach processed failed")
             queue.put_nowait({"type": "__end__"})
 
     async def gen():

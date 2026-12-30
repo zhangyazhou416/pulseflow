@@ -6,6 +6,7 @@ psrmcp 被它的配置锁定在一个工作区里，所以项目 = 工作区下�
 """
 import json
 import re
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -63,9 +64,50 @@ def get_project(project_id: str) -> dict:
     return project
 
 
-def delete_project(project_id: str) -> None:
+def delete_project(project_id: str, purge_processed: bool = True) -> list[str]:
+    """删除项目条目；purge 时连带删除名下记录的 processed 目录，返回已删名字。
+
+    只认工作区根下第一层的 processed_* 目录，其余一律不碰；
+    项目目录里的用户数据文件始终保留。
+    """
     store = _read()
-    store.pop(project_id, None)
+    project = store.pop(project_id, None)
+    _write(store)
+    removed: list[str] = []
+    if not project or not purge_processed:
+        return removed
+    ws = settings.workspace.resolve()
+    for name in project.get("processed", []):
+        if not name.startswith("processed_"):
+            continue
+        target = (ws / name).resolve()
+        if target.parent != ws or not target.is_dir():
+            continue
+        shutil.rmtree(target, ignore_errors=True)
+        removed.append(name)
+    return removed
+
+
+def list_processed_dirs() -> list[Path]:
+    ws = settings.workspace
+    try:
+        return [e for e in ws.iterdir() if e.is_dir() and e.name.startswith("processed_")]
+    except OSError:
+        return []
+
+
+def attach_processed(project_id: str, names: list[str]) -> None:
+    """把对话轮次期间新出现的 processed 目录记到项目名下。"""
+    if not names:
+        return
+    store = _read()
+    project = store.get(project_id)
+    if project is None:
+        return
+    rec = project.setdefault("processed", [])
+    for n in names:
+        if n not in rec:
+            rec.append(n)
     _write(store)
 
 
