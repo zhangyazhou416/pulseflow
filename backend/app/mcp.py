@@ -6,6 +6,7 @@ uses when it spawns an MCP server as a subprocess.
 """
 import asyncio
 import logging
+import os
 from contextlib import AsyncExitStack
 from typing import Any
 
@@ -30,7 +31,12 @@ class McpBridge:
             log.info("starting psrmcp via %s", command)
             stack = AsyncExitStack()
             try:
-                params = StdioServerParameters(command=command[0], args=list(command[1:]))
+                # mcp SDK 默认只给子进程 HOME/PATH 等最小环境，会剥掉
+                # LD_LIBRARY_PATH——dspsr/psrchive 都要靠它找 CUDA/PSRCHIVE
+                # 库。这里透传后端自身环境，等价于从配置好的 shell 手动启动。
+                params = StdioServerParameters(
+                    command=command[0], args=list(command[1:]), env=dict(os.environ)
+                )
                 read, write = await stack.enter_async_context(stdio_client(params))
                 session = await stack.enter_async_context(ClientSession(read, write))
                 await session.initialize()

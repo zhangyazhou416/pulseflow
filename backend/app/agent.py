@@ -23,7 +23,9 @@ EventEmitter = Callable[[dict], None]
 
 
 def to_openai_tool(tool: Any) -> dict:
-    schema = tool.inputSchema or {"type": "object", "properties": {}}
+    # mcp SDK >= 2.x 用 snake_case，老版本是 camelCase，两个都兜住
+    schema = (getattr(tool, "input_schema", None) or getattr(tool, "inputSchema", None)
+              or {"type": "object", "properties": {}})
     return {
         "type": "function",
         "function": {
