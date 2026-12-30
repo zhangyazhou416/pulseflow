@@ -2,7 +2,19 @@
 # 启动时与系统 ~/.psrmcp.toml（PSRMCP_CONFIG 指定）深合并，
 # 生成 data/psrmcp-effective.toml 供本项目拉起的 psrmcp 子进程使用：
 # 继承系统配置，只覆盖下面的键，不与系统的 psrmcp 用法互相干扰。
-# 注意：每个项目一个 psrmcp 子进程，并发要按「项目数 × 此值」估算。
+# 注意：
+# - 每个项目一个 psrmcp 子进程，并发要按「项目数 × 此值」估算
+# - 列表字段（如 read_roots）是整体替换、不是追加，要哪些根就写全哪些
+# - 改完重启 backend 生效
 
 [server]
 max_concurrent_jobs = 1
+# PulseFlow 自己的工作区：项目目录、processed、sessions 都在这里，
+# 与系统 ~/.psrmcp.toml 里的 workspace 完全分开（要改就改成绝对路径）
+workspace = "/home/zhangyazhou/Desktop/mygit/pulseflow/backend/data/workspace"
+
+[data]
+read_roots = [
+  "/home/zhangyazhou/Desktop/mygit/pulseflow/backend/data/workspace",
+  "/home/zhangyazhou/Desktop/mydata",
+]

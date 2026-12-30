@@ -94,3 +94,4 @@ def load_settings() -> Settings:
 
 
 settings = load_settings()
+settings.workspace.mkdir(parents=True, exist_ok=True)
