@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
-import { api, streamChat } from '../api'
-import type { ChatEvent, FlowEdge, FlowNode, TextItem, ToolItem, Turn } from '../types'
+import { api, streamChat, streamPlanExecute } from '../api'
+import type { ChatEvent, FlowEdge, FlowNode, PlanStep, TextItem, ToolItem, Turn } from '../types'
 
 function shortArgs(args: Record<string, unknown>): string {
   const keys = ['input', 'archive', 'path', 'file', 'goal', 'template', 'dm', 'source']
@@ -98,6 +98,33 @@ export const useSessionStore = defineStore('session', {
       this.controller?.abort()
       this.controller = null
       this.streaming = false
+      this.saveConversation()
+    },
+    /** 按编辑后的 steps 直接执行计划（绕过 LLM），事件流复用 chat 的处理。 */
+    async executePlan(steps: PlanStep[]) {
+      if (this.streaming || !steps.length) return
+      const label = steps.map((s) => s.tool).join(' → ')
+      this.turns.push({ role: 'user', items: [{ kind: 'text', text: `⚙ 按修改后的参数执行：${label}` }] })
+      const turn: Turn = { role: 'assistant', items: [] }
+      this.turns.push(turn)
+
+      this.streaming = true
+      this.controller = new AbortController()
+      try {
+        await streamPlanExecute(
+          { project_id: this.projectId || null, steps },
+          (ev) => this.applyEvent(turn, ev),
+          this.controller.signal,
+        )
+      } catch (err) {
+        const last = turn.items[turn.items.length - 1]
+        if (last && last.kind === 'text') last.text += `\n\n**连接中断**: ${(err as Error).message}`
+        else turn.items.push({ kind: 'text', text: `**连接中断**: ${(err as Error).message}` })
+      } finally {
+        this.streaming = false
+        this.controller = null
+        this.saveConversation()
+      }
     },
     async send(text: string) {
       if (!text.trim() || this.streaming) return
@@ -137,6 +164,16 @@ export const useSessionStore = defineStore('session', {
     },
     applyEvent(turn: Turn, ev: ChatEvent) {
       switch (ev.type) {
+        case 'plan': {
+          // 把解析出的步骤挂到对应 plan_processing 工具卡上，供内联编辑
+          const item = this.turns
+            .flatMap((t) => t.items)
+            .find((i) => i.kind === 'tool' && i.id === ev.id)
+          if (item && item.kind === 'tool' && ev.steps?.length) {
+            item.planSteps = ev.steps
+          }
+          break
+        }
         case 'message_delta': {
           const last = turn.items[turn.items.length - 1]
           if (last && last.kind === 'text') last.text += ev.text ?? ''

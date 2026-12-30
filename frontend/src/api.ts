@@ -105,12 +105,13 @@ export interface ChatRequestBody {
 }
 
 /** POST + SSE 流式读取（EventSource 只支持 GET，所以自己解析 SSE 帧）。 */
-export async function streamChat(
-  body: ChatRequestBody,
+async function postSSE(
+  url: string,
+  body: unknown,
   onEvent: (ev: ChatEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const resp = await fetch('/api/chat', {
+  const resp = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -139,4 +140,21 @@ export async function streamChat(
       }
     }
   }
+}
+
+export async function streamChat(
+  body: ChatRequestBody,
+  onEvent: (ev: ChatEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return postSSE('/api/chat', body, onEvent, signal)
+}
+
+/** 按编辑后的 steps 直接执行 workflow_run（绕过 LLM），事件流与 chat 同构。 */
+export function streamPlanExecute(
+  body: { project_id: string | null; steps: unknown[] },
+  onEvent: (ev: ChatEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  return postSSE('/api/plan/execute', body, onEvent, signal)
 }

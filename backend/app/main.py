@@ -2,7 +2,9 @@
 import asyncio
 import json
 import logging
+import re
 import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,7 +17,7 @@ from . import conversations, projects
 from . import config
 from .agent import run_turn
 from .config import settings
-from .mcp import bridge
+from .mcp import bridge, tool_result_text
 
 logging.basicConfig(level=logging.INFO)
 
@@ -292,6 +294,88 @@ async def chat(body: ChatBody):
                     projects.attach_dirs(body.project_id, new_p, new_s)
                 except Exception:  # noqa: BLE001 - 归账失败不影响对话
                     logging.exception("attach dirs failed")
+            queue.put_nowait({"type": "__end__"})
+
+    async def gen():
+        task = asyncio.create_task(worker())
+        try:
+            while True:
+                event = await queue.get()
+                if event["type"] == "__end__":
+                    break
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        finally:
+            task.cancel()
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# ---- direct plan execution (edited steps, bypasses the LLM) ----
+
+
+class PlanExecuteBody(BaseModel):
+    project_id: str | None = None
+    steps: list[dict]
+
+
+@app.post("/api/plan/execute")
+async def plan_execute(body: PlanExecuteBody):
+    """按（可能修改过参数的）steps 直接执行 workflow_run，绕过 LLM。
+
+    事件流与 /api/chat 同构：workflow_run 受理异步任务后用 job_get 轮询到
+    结束，前端同一张工具卡从「运行中」翻到终态，流程图/会话存档照常更新。
+    """
+    queue: asyncio.Queue = asyncio.Queue()
+
+    def emit(event: dict) -> None:
+        queue.put_nowait(event)
+
+    async def worker() -> None:
+        key = body.project_id or ""
+        call_id = "wf_" + uuid.uuid4().hex[:6]
+        open_id: str | None = None  # 已发 tool_start 但还没发 tool_end 的卡片
+        try:
+            open_id = call_id
+            emit({"type": "tool_start", "id": call_id, "name": "workflow_run",
+                  "arguments": {"steps": body.steps}})
+            res = await bridge.call_tool(key, "workflow_run", {"steps": body.steps})
+            text = tool_result_text(res)
+            ok = not bool(getattr(res, "isError", False))
+            emit({"type": "tool_end", "id": call_id, "ok": ok, "summary": text[:600]})
+            open_id = None
+            if ok:
+                m = re.search(r'"job_id":\s*"([A-Za-z0-9_]+)"', text)
+                if m:
+                    poll_id = call_id + "_p"
+                    open_id = poll_id
+                    emit({"type": "tool_start", "id": poll_id, "name": "job_get",
+                          "arguments": {"job_id": m.group(1), "wait_s": 30}})
+                    summary = ""
+                    poll_ok = True
+                    for _ in range(240):  # 240 × wait_s(30s) ≈ 2h 上限
+                        res2 = await bridge.call_tool(
+                            key, "job_get", {"job_id": m.group(1), "wait_s": 30})
+                        summary = tool_result_text(res2)
+                        poll_ok = not bool(getattr(res2, "isError", False))
+                        busy = ('"status": "working"' in summary
+                                or '"status": "pending"' in summary
+                                or '"finished_at": null' in summary)
+                        if not busy:
+                            break
+                    emit({"type": "tool_end", "id": poll_id, "ok": poll_ok,
+                          "summary": summary[:600]})
+                    open_id = None
+        except Exception as exc:  # noqa: BLE001
+            logging.exception("plan execute failed")
+            if open_id:
+                emit({"type": "tool_end", "id": open_id, "ok": False,
+                      "summary": f"执行失败: {exc}"})
+            emit({"type": "error", "message": str(exc)})
+        finally:
             queue.put_nowait({"type": "__end__"})
 
     async def gen():

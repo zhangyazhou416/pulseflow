@@ -1,6 +1,7 @@
 """Conversation loop: OpenAI-compatible LLM <-> psrmcp tools, emitting UI events."""
 import json
 import logging
+import re
 from typing import Any, Callable
 
 from openai import AsyncOpenAI
@@ -20,6 +21,68 @@ SYSTEM_PROMPT = """你是 PulseFlow，一个网页端的脉冲星数据处理助
 - 用户使用中文时用中文回答；保持简洁、给出科学上正确的解释。"""
 
 EventEmitter = Callable[[dict], None]
+
+
+def _split_args(argstr: str) -> list[str]:
+    """按顶层逗号切分 key=value 串，忽略引号/括号内的逗号。"""
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    quote = ""
+    for ch in argstr:
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in "\"'":
+            quote = ch
+            buf.append(ch)
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+            continue
+        buf.append(ch)
+    if buf:
+        parts.append("".join(buf))
+    return parts
+
+
+def _coerce_value(v: str) -> Any:
+    """参数值尽量转成 JSON 原生类型；${…} 引用与裸词保留字符串。"""
+    v = v.strip().strip("`")
+    try:
+        return json.loads(v)
+    except (ValueError, json.JSONDecodeError):
+        return v
+
+
+def parse_plan_steps(text: str) -> list[dict]:
+    """从 plan_processing 的文本里解析步骤 -> [{id, tool, args}]，尽力而为。
+
+    步骤行形如「1. dedisperse (input=synth.fil, dm_override=0.001, nchan=1024)」，
+    中英文计划头的编号行格式一致。解析失败就少给编辑能力，不影响原流程。
+    """
+    steps: list[dict] = []
+    for line in text.splitlines():
+        # 行尾可能跟「— 说明」等注释，非贪婪到第一个右括号
+        m = re.match(r"^\s*\d+\.\s*([A-Za-z_]\w*)\s*\((.*?)\)", line.strip())
+        if not m:
+            continue
+        tool, argstr = m.group(1), m.group(2)
+        args: dict[str, Any] = {}
+        for part in _split_args(argstr):
+            if "=" not in part:
+                continue
+            k, v = part.split("=", 1)
+            args[k.strip()] = _coerce_value(v)
+        steps.append({"id": tool, "tool": tool, "args": args})
+    return steps
 
 
 def to_openai_tool(tool: Any) -> dict:
@@ -130,7 +193,12 @@ async def run_turn(
                 ok = False
             emit({"type": "tool_end", "id": call_id, "ok": ok, "summary": content[:600]})
             if name == "plan_processing":
-                emit({"type": "plan", "id": call_id, "text": content[:8000]})
+                emit({
+                    "type": "plan",
+                    "id": call_id,
+                    "text": content[:8000],
+                    "steps": parse_plan_steps(content),
+                })
             convo.append({"role": "tool", "tool_call_id": call_id, "content": content})
 
     emit({"type": "error", "message": "已达到单轮工具调用上限，请继续对话或新建会话。"})

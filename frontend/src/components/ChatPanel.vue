@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import MarkdownIt from 'markdown-it'
-import { NButton, NTag } from 'naive-ui'
+import { NButton, NInput, NTag } from 'naive-ui'
 import { useSessionStore } from '../stores/session'
-import type { ToolItem } from '../types'
+import type { PlanStep, ToolItem } from '../types'
 
 const store = useSessionStore()
 const input = ref('')
@@ -27,6 +27,39 @@ const onKeydown = (e: KeyboardEvent) => {
 
 const confirmPlan = (item: ToolItem) => {
   store.send('确认执行该处理计划。')
+}
+
+// ---- 计划卡片内联编辑 ----
+const editingId = ref<string | null>(null)
+const editingText = ref('')
+const editingError = ref('')
+
+const startEdit = (item: ToolItem) => {
+  editingId.value = item.id
+  editingError.value = ''
+  editingText.value = JSON.stringify(item.planSteps ?? [], null, 2)
+}
+
+const cancelEdit = () => {
+  editingId.value = null
+  editingError.value = ''
+}
+
+const runEdited = (item: ToolItem) => {
+  editingError.value = ''
+  let steps: unknown
+  try {
+    steps = JSON.parse(editingText.value)
+  } catch (err) {
+    editingError.value = `JSON 解析失败: ${(err as Error).message}`
+    return
+  }
+  if (!Array.isArray(steps) || steps.length === 0 || steps.some((s) => !s || typeof s.tool !== 'string')) {
+    editingError.value = '格式应为 [{"id":…, "tool":…, "args":{…}}, …]'
+    return
+  }
+  editingId.value = null
+  store.executePlan(steps as PlanStep[])
 }
 
 watch(
@@ -75,8 +108,28 @@ const argPreview = (item: ToolItem): string => {
                 <pre>{{ item.summary }}</pre>
               </details>
               <div v-if="item.name === 'plan_processing' && item.status === 'ok'" class="plan-actions">
-                <span>计划已生成，确认后执行：</span>
-                <NButton size="small" type="primary" @click="confirmPlan(item)">确认执行</NButton>
+                <template v-if="editingId !== item.id">
+                  <span>计划已生成，确认后执行：</span>
+                  <NButton size="small" type="primary" :disabled="store.streaming" @click="confirmPlan(item)">确认执行</NButton>
+                  <NButton size="small" :disabled="store.streaming" @click="startEdit(item)">⚙ 编辑参数</NButton>
+                </template>
+                <template v-else>
+                  <div class="plan-edit">
+                    <NInput
+                      v-model:value="editingText"
+                      type="textarea"
+                      :autosize="{ minRows: 6, maxRows: 18 }"
+                      class="plan-edit-json"
+                      placeholder="[]"
+                    />
+                    <div v-if="editingError" class="plan-edit-error">{{ editingError }}</div>
+                    <div class="plan-edit-actions">
+                      <span class="plan-edit-tip">直接改 JSON 里的参数值（${…} 引用会被 psrmcp 解析），保存后绕过模型直接执行。</span>
+                      <NButton size="small" @click="cancelEdit">取消</NButton>
+                      <NButton size="small" type="primary" :disabled="store.streaming" @click="runEdited(item)">按修改后执行</NButton>
+                    </div>
+                  </div>
+                </template>
               </div>
             </div>
           </template>
@@ -239,6 +292,37 @@ const argPreview = (item: ToolItem): string => {
   gap: 10px;
   margin-top: 8px;
   font-size: 12px;
+}
+
+.plan-edit {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.plan-edit-json :deep(textarea) {
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.plan-edit-error {
+  color: #e88080;
+  font-size: 12px;
+}
+
+.plan-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plan-edit-tip {
+  font-size: 11px;
+  opacity: 0.55;
+  margin-right: auto;
+  line-height: 1.5;
 }
 
 .composer {

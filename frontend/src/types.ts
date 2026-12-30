@@ -30,6 +30,14 @@ export interface ToolItem {
   arguments: Record<string, unknown>
   status: ToolStatus
   summary: string
+  /** plan_processing 卡片专属：解析出的可编辑步骤 */
+  planSteps?: PlanStep[]
+}
+
+export interface PlanStep {
+  id: string
+  tool: string
+  args: Record<string, unknown>
 }
 
 export type TurnItem = TextItem | ToolItem
@@ -48,6 +56,7 @@ export interface ChatEvent {
   ok?: boolean
   summary?: string
   message?: string
+  steps?: PlanStep[]
 }
 
 export interface FlowNode {
