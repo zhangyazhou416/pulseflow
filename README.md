@@ -30,24 +30,17 @@
 
 ## 运行
 
-后端（uv）：
+一键启动（推荐）：
 
 ```bash
-cd backend
-cp .env.example .env        # 填 LLM_API_KEY；PSRMCP_COMMAND 按需修改
-uv sync
-uv run uvicorn app.main:app --port 8000
+./start.sh           # 启动 backend(8000) + frontend(5173)，幂等
+./start.sh stop      # 停止
+./start.sh restart   # 重启
 ```
 
-前端（Node 20+）：
+日志在 `backend/data/logs/`。首次使用先 `cp backend/.env.example backend/.env` 填 `LLM_API_KEY`。
 
-```bash
-cd frontend
-npm install
-npm run dev                 # http://localhost:5173，/api 已代理到 8000
-```
-
-健康检查：`curl localhost:8000/api/health` 应返回 psrmcp 工具数量。
+手动启动：后端 `cd backend && uv run uvicorn app.main:app --port 8000`；前端 `cd frontend && npm install && npm run dev`（/api 已代理到 8000）。健康检查：`curl localhost:8000/api/health` 应返回 psrmcp 工具数量。
 
 ## 使用
 
