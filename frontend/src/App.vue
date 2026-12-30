@@ -8,44 +8,47 @@ import { dark, toggleTheme } from './theme'
 
 const theme = computed(() => (dark.value ? darkTheme : null))
 
-// 流程面板宽度：拖拽条调整，280px ~ 60% 视口，持久化，双击复位
-const DEFAULT_FLOW_W = 380
-const KEY = 'pf-flow-width'
+// 面板宽度拖拽：持久化到 localStorage，双击复位。invert=拖左变宽（右侧面板）。
+const resizing = ref(0)
 
-function clampW(w: number): number {
-  const min = 280
-  const max = Math.max(min, Math.floor(window.innerWidth * 0.6))
-  return Math.min(max, Math.max(min, w))
+function useResizer(key: string, def: number, min: number, maxFrac: number, invert = false) {
+  const saved = Number(localStorage.getItem(key))
+  const w = ref(saved >= min ? saved : def)
+  let sx = 0
+  let sw = 0
+  let active = false
+
+  function clamp(v: number): number {
+    const max = Math.max(min + 120, Math.floor(window.innerWidth * maxFrac))
+    return Math.min(max, Math.max(min, v))
+  }
+  function down(e: PointerEvent) {
+    active = true
+    resizing.value++
+    sx = e.clientX
+    sw = w.value
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+  function move(e: PointerEvent) {
+    if (!active) return
+    w.value = clamp(sw + (invert ? sx - e.clientX : e.clientX - sx))
+  }
+  function up(e: PointerEvent) {
+    if (!active) return
+    active = false
+    resizing.value--
+    ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
+    localStorage.setItem(key, String(w.value))
+  }
+  function reset() {
+    w.value = def
+    localStorage.setItem(key, String(def))
+  }
+  return { w, down, move, up, reset }
 }
 
-const flowWidth = ref(clampW(Number(localStorage.getItem(KEY)) || DEFAULT_FLOW_W))
-const dragging = ref(false)
-let startX = 0
-let startW = 0
-
-function onDragStart(e: PointerEvent) {
-  dragging.value = true
-  startX = e.clientX
-  startW = flowWidth.value
-  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
-}
-
-function onDragMove(e: PointerEvent) {
-  if (!dragging.value) return
-  flowWidth.value = clampW(startW + (startX - e.clientX))
-}
-
-function onDragEnd(e: PointerEvent) {
-  if (!dragging.value) return
-  dragging.value = false
-  ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
-  localStorage.setItem(KEY, String(flowWidth.value))
-}
-
-function resetFlowWidth() {
-  flowWidth.value = DEFAULT_FLOW_W
-  localStorage.setItem(KEY, String(DEFAULT_FLOW_W))
-}
+const leftRz = useResizer('pf-left-width', 300, 220, 0.4)
+const flowRz = useResizer('pf-flow-width', 380, 280, 0.6, true)
 </script>
 
 <template>
@@ -60,17 +63,30 @@ function resetFlowWidth() {
         </div>
         <button class="ghost" @click="toggleTheme">{{ dark ? '☀ 浅色' : '🌙 深色' }}</button>
       </header>
-      <main class="panels" :class="{ dragging }" :style="{ '--flow-w': flowWidth + 'px' }">
+      <main
+        class="panels"
+        :class="{ dragging: resizing > 0 }"
+        :style="{ '--left-w': leftRz.w.value + 'px', '--flow-w': flowRz.w.value + 'px' }"
+      >
         <FilePanel class="panel panel-left" />
+        <div
+          class="left-resizer"
+          title="拖拽调整文件面板宽度 · 双击复位"
+          @pointerdown="leftRz.down"
+          @pointermove="leftRz.move"
+          @pointerup="leftRz.up"
+          @pointercancel="leftRz.up"
+          @dblclick="leftRz.reset"
+        />
         <ChatPanel class="panel panel-center" />
         <div
           class="flow-resizer"
           title="拖拽调整流程面板宽度 · 双击复位"
-          @pointerdown="onDragStart"
-          @pointermove="onDragMove"
-          @pointerup="onDragEnd"
-          @pointercancel="onDragEnd"
-          @dblclick="resetFlowWidth"
+          @pointerdown="flowRz.down"
+          @pointermove="flowRz.move"
+          @pointerup="flowRz.up"
+          @pointercancel="flowRz.up"
+          @dblclick="flowRz.reset"
         />
         <FlowPanel class="panel panel-right" />
       </main>
@@ -116,7 +132,7 @@ function resetFlowWidth() {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr) 6px var(--flow-w, 380px);
+  grid-template-columns: var(--left-w, 300px) 6px minmax(0, 1fr) 6px var(--flow-w, 380px);
 }
 
 .panel {
@@ -124,7 +140,8 @@ function resetFlowWidth() {
   overflow: hidden;
 }
 
-.panel-left {
+.left-resizer {
+  cursor: col-resize;
   border-right: 1px solid rgba(128, 128, 128, 0.2);
 }
 
@@ -133,7 +150,9 @@ function resetFlowWidth() {
   border-left: 1px solid rgba(128, 128, 128, 0.2);
 }
 
+.left-resizer:hover,
 .flow-resizer:hover,
+.dragging .left-resizer,
 .dragging .flow-resizer {
   background: rgba(64, 128, 255, 0.3);
 }
@@ -148,6 +167,7 @@ function resetFlowWidth() {
   .panels {
     grid-template-columns: 240px minmax(0, 1fr);
   }
+  .left-resizer,
   .flow-resizer,
   .panel-right {
     display: none;

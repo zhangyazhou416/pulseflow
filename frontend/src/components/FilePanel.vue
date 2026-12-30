@@ -35,11 +35,10 @@ async function refreshProcessed() {
   try {
     const dirs = await api.processed()
     processedTree.value = dirs.map((d) => ({
-      key: d.path,
+      key: `proc:${d.path}`,
       label: d.name,
       isLeaf: false,
       path: d.path,
-      src: 'proc',
     }))
   } catch {
     /* 后端没起或无权限时静默，面板其余部分不受影响 */
@@ -59,12 +58,13 @@ watch(
   },
 )
 
-const preview = ref<{ show: boolean; name: string; path: string; kind: string; content: string }>({
+const preview = ref<{ show: boolean; name: string; path: string; kind: string; content: string; url: string }>({
   show: false,
   name: '',
   path: '',
   kind: '',
   content: '',
+  url: '',
 })
 
 async function refreshProjects() {
@@ -102,12 +102,12 @@ function toTreeOptions(children: { name: string; path: string; is_dir: boolean }
     isLeaf: !c.is_dir,
     path: c.path,
     is_dir: c.is_dir,
-    src,
   }))
 }
 
 async function loadDir(node: TreeOption): Promise<void> {
-  if (node.src === 'proc') {
+  // key 前缀区分两棵树（naive-ui 不保证透传自定义字段，key 一定保留）
+  if (String(node.key).startsWith('proc:')) {
     const sub = await api.processedFiles(String(node.path))
     node.children = toTreeOptions(sub.children as never, 'proc')
     return
@@ -117,8 +117,14 @@ async function loadDir(node: TreeOption): Promise<void> {
   node.children = toTreeOptions(sub.children as never)
 }
 
-const IMAGE = ['png', 'jpg', 'jpeg', 'svg', 'gif']
-const TEXT = ['md', 'txt', 'json', 'log', 'csv', 'toml', 'yaml', 'yml']
+const IMAGE = ['png', 'jpg', 'jpeg', 'svg', 'gif', 'webp']
+const MD = ['md', 'markdown']
+const CODE = [
+  'txt', 'json', 'jsonl', 'log', 'csv', 'tsv', 'toml', 'yaml', 'yml',
+  'py', 'sh', 'bash', 'cfg', 'ini', 'conf', 'c', 'h', 'cpp', 'hpp',
+  'f', 'f90', 'out', 'err', 'lock', 'text', 'rst',
+]
+const MAX_PREVIEW_CHARS = 400_000
 
 function extOf(name: string): string {
   return name.split('.').pop()?.toLowerCase() ?? ''
@@ -129,18 +135,29 @@ async function onSelect(keys: (string | number)[], options: Array<TreeOption | n
   const node = options.find(Boolean) ?? null
   if (!node || node.is_dir) return
   const path = String(node.path)
-  const src = node.src === 'proc' ? 'proc' : 'proj'
+  const src = String(node.key).startsWith('proc:') ? 'proc' : 'proj'
   if (src === 'proj' && !store.projectId) return
   const ext = extOf(String(node.label))
   let kind = 'binary'
   if (IMAGE.includes(ext)) kind = 'image'
   else if (ext === 'pdf') kind = 'pdf'
-  else if (TEXT.includes(ext)) kind = 'text'
-  preview.value = { show: true, name: String(node.label), path, kind, content: '' }
-  if (kind === 'text') {
-    const url = src === 'proc' ? api.processedFileUrl(path) : api.fileUrl(store.projectId, path)
-    const resp = await fetch(url)
-    preview.value.content = await resp.text()
+  else if (MD.includes(ext)) kind = 'md'
+  else if (CODE.includes(ext)) kind = 'code'
+  preview.value = {
+    show: true,
+    name: String(node.label),
+    path,
+    kind,
+    content: '',
+    url: src === 'proc' ? api.processedFileUrl(path) : api.fileUrl(store.projectId, path),
+  }
+  if (kind === 'md' || kind === 'code') {
+    const resp = await fetch(preview.value.url)
+    let text = await resp.text()
+    if (text.length > MAX_PREVIEW_CHARS) {
+      text = text.slice(0, MAX_PREVIEW_CHARS) + '\n\n…（文件过大，仅显示前 40 万字符）'
+    }
+    preview.value.content = text
   }
 }
 
@@ -264,18 +281,15 @@ onMounted(async () => {
 
     <NDrawer v-model:show="preview.show" :width="560" placement="right">
       <NDrawerContent :title="preview.name" closable>
-        <img
-          v-if="preview.kind === 'image'"
-          :src="store.projectId ? api.fileUrl(store.projectId, preview.path) : ''"
-          style="max-width: 100%"
-        />
+        <img v-if="preview.kind === 'image'" :src="preview.url" style="max-width: 100%" />
         <iframe
           v-else-if="preview.kind === 'pdf'"
-          :src="store.projectId ? api.fileUrl(store.projectId, preview.path) : ''"
+          :src="preview.url"
           style="width: 100%; height: 80vh; border: 0"
         />
-        <div v-else-if="preview.kind === 'text'" class="md" v-html="md.render(preview.content)" />
-        <div v-else class="empty-hint">该类型暂不支持预览，处理完成后会出现在这里。</div>
+        <div v-else-if="preview.kind === 'md'" class="md" v-html="md.render(preview.content)" />
+        <pre v-else-if="preview.kind === 'code'" class="codeview">{{ preview.content }}</pre>
+        <div v-else class="empty-hint">二进制格式（.ar / .fits 等）暂不支持在线预览，可以在对话里让 psrmcp 工具查看。</div>
       </NDrawerContent>
     </NDrawer>
   </div>
@@ -448,5 +462,17 @@ onMounted(async () => {
   border-radius: 6px;
   overflow-x: auto;
   font-size: 12px;
+}
+
+.codeview {
+  margin: 0;
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: rgba(128, 128, 128, 0.1);
+  padding: 10px 12px;
+  border-radius: 8px;
 }
 </style>
