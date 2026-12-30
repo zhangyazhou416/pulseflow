@@ -20,26 +20,24 @@ TOOL_READ_TIMEOUT_S = float(os.getenv("TOOL_READ_TIMEOUT_S", "7200"))
 
 
 def detect_workspace() -> Path:
-    """psrmcp 只能在它配置文件锁定的目录里读写，所以整个应用只有这一个工作区。
+    """psrmcp 只在唯一配置文件锁定的目录里读写，所以整个应用只有这一个工作区。
 
-    推导顺序：PULSEFLOW_WORKSPACE 环境变量 > psrmcp 配置的 [server].workspace
-    （--config 路径从 PSRMCP_COMMAND 里解析）> psrmcp 仓库的 ws/ 兜底。
+    配置文件只认一个：PSRMCP_CONFIG 环境变量指定的（约定 ~/.psrmcp.toml）。
+    psrmcp 0.3.0 不会自动读 ~/.psrmcp.toml，靠这里显式传 PSRMCP_CONFIG 给子进程。
+    PULSEFLOW_WORKSPACE 可整体覆盖，测试/多实例时用。
     """
     env = os.getenv("PULSEFLOW_WORKSPACE")
     if env:
         return Path(env).expanduser().resolve()
-    raw = os.getenv("PSRMCP_COMMAND", DEFAULT_PSRMCP_COMMAND)
-    args = shlex.split(os.path.expanduser(raw))
-    if "--config" in args:
-        try:
-            cfg = Path(args[args.index("--config") + 1]).expanduser()
-            ws = tomllib.loads(cfg.read_text(encoding="utf-8")).get("server", {}).get("workspace")
-            if ws:
-                return Path(ws).expanduser().resolve()
-        except (OSError, ValueError):
-            pass
-    if "--directory" in args:
-        return (Path(args[args.index("--directory") + 1]).expanduser() / "ws").resolve()
+    cfg = os.getenv("PSRMCP_CONFIG", str(Path.home() / ".psrmcp.toml"))
+    try:
+        ws = tomllib.loads(Path(cfg).expanduser().read_text(encoding="utf-8")).get(
+            "server", {}
+        ).get("workspace")
+        if ws:
+            return Path(ws).expanduser().resolve()
+    except (OSError, ValueError):
+        pass
     return (BACKEND_DIR / "data" / "workspace").resolve()
 
 
