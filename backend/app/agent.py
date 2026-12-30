@@ -40,8 +40,12 @@ async def run_turn(
     history: list[dict],
     project_summary: str | None,
     emit: EventEmitter,
+    session_key: str = "",
 ) -> str:
     """Run one user turn to completion, emitting protocol events via ``emit``.
+
+    session_key 是项目 id（无项目时 ""）：工具调用走该项目专属的 psrmcp
+    会话，产物与队列按项目隔离。
 
     Event shapes (all dicts with a "type" key):
       message_delta {text}                  streamed assistant text
@@ -52,7 +56,7 @@ async def run_turn(
       error         {message}
     """
     client = AsyncOpenAI(base_url=settings.llm_base_url, api_key=settings.llm_api_key)
-    tools = [to_openai_tool(t) for t in await bridge.list_tools()]
+    tools = [to_openai_tool(t) for t in await bridge.list_tools(session_key)]
 
     convo: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
     if project_summary:
@@ -117,7 +121,7 @@ async def run_turn(
                 arguments = {}
             emit({"type": "tool_start", "id": call_id, "name": name, "arguments": arguments})
             try:
-                result = await bridge.call_tool(name, arguments)
+                result = await bridge.call_tool(session_key, name, arguments)
                 content = tool_result_text(result)
                 ok = not bool(getattr(result, "isError", False))
             except Exception as exc:  # noqa: BLE001 - tool errors must reach the model

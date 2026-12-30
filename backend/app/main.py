@@ -86,6 +86,8 @@ async def post_project(body: ProjectBody):
 
 @app.delete("/api/projects/{project_id}")
 async def remove_project(project_id: str, purge: bool = Query(True)):
+    # 先停掉该项目的 psrmcp 子进程，避免它持有/重建即将删除的目录
+    await bridge.stop_key(project_id)
     removed = projects.delete_project(project_id, purge_processed=purge)
     return {"ok": True, "removed_processed": removed}
 
@@ -183,20 +185,23 @@ async def chat(body: ChatBody):
         queue.put_nowait(event)
 
     async def worker() -> None:
-        # 归账：本轮对话期间新出现的 processed 目录记到项目名下，
-        # 删项目时才能连带清理（psrmcp 会话是全局的，自己不知道归属）。
-        before = {d.name for d in projects.list_processed_dirs()}
+        # 归账：本轮对话期间新出现的 processed / sessions 目录记到项目名下
+        # （项目专属 psrmcp 子进程只会在自己的轮次里产生新目录，归属精确）。
+        before_p = {d.name for d in projects.list_processed_dirs()}
+        before_s = {d.name for d in projects.list_session_dirs()}
         try:
-            await run_turn(body.history, _project_summary(body.project_id), emit)
+            await run_turn(body.history, _project_summary(body.project_id), emit,
+                           session_key=body.project_id or "")
         except Exception as exc:  # noqa: BLE001 - every failure must reach the UI
             queue.put_nowait({"type": "error", "message": str(exc)})
         finally:
             if body.project_id:
-                after = {d.name for d in projects.list_processed_dirs()}
+                new_p = sorted({d.name for d in projects.list_processed_dirs()} - before_p)
+                new_s = sorted({d.name for d in projects.list_session_dirs()} - before_s)
                 try:
-                    projects.attach_processed(body.project_id, sorted(after - before))
+                    projects.attach_dirs(body.project_id, new_p, new_s)
                 except Exception:  # noqa: BLE001 - 归账失败不影响对话
-                    logging.exception("attach processed failed")
+                    logging.exception("attach dirs failed")
             queue.put_nowait({"type": "__end__"})
 
     async def gen():

@@ -65,10 +65,11 @@ def get_project(project_id: str) -> dict:
 
 
 def delete_project(project_id: str, purge_processed: bool = True) -> list[str]:
-    """删除项目条目；purge 时连带删除名下记录的 processed 目录，返回已删名字。
+    """删除项目条目；purge 时连带删除名下 processed 与 sessions 目录，返回已删名字。
 
-    只认工作区根下第一层的 processed_* 目录，其余一律不碰；
-    项目目录里的用户数据文件始终保留。
+    安全约束：只认工作区下第一层的 processed_*（根）与 sessions/<名字>
+    （sessions/ 内），伪造 ../ 路径一律跳过；项目目录里的用户数据文件
+    始终保留。
     """
     store = _read()
     project = store.pop(project_id, None)
@@ -77,14 +78,21 @@ def delete_project(project_id: str, purge_processed: bool = True) -> list[str]:
     if not project or not purge_processed:
         return removed
     ws = settings.workspace.resolve()
-    for name in project.get("processed", []):
-        if not name.startswith("processed_"):
-            continue
-        target = (ws / name).resolve()
-        if target.parent != ws or not target.is_dir():
-            continue
+    sess_root = (ws / "sessions").resolve()
+
+    def _rm(name: str, parent: Path) -> bool:
+        target = (parent / name).resolve()
+        if target.parent != parent or not target.is_dir():
+            return False
         shutil.rmtree(target, ignore_errors=True)
         removed.append(name)
+        return True
+
+    for name in project.get("processed", []):
+        if name.startswith("processed_"):
+            _rm(name, ws)
+    for name in project.get("sessions", []):
+        _rm(name, sess_root)
     return removed
 
 
@@ -96,18 +104,27 @@ def list_processed_dirs() -> list[Path]:
         return []
 
 
-def attach_processed(project_id: str, names: list[str]) -> None:
-    """把对话轮次期间新出现的 processed 目录记到项目名下。"""
-    if not names:
+def list_session_dirs() -> list[Path]:
+    ws = settings.workspace
+    try:
+        return [e for e in (ws / "sessions").iterdir() if e.is_dir()]
+    except OSError:
+        return []
+
+
+def attach_dirs(project_id: str, processed: list[str], sessions: list[str]) -> None:
+    """把对话轮次期间新出现的 processed / sessions 目录记到项目名下。"""
+    if not processed and not sessions:
         return
     store = _read()
     project = store.get(project_id)
     if project is None:
         return
-    rec = project.setdefault("processed", [])
-    for n in names:
-        if n not in rec:
-            rec.append(n)
+    for field, names in (("processed", processed), ("sessions", sessions)):
+        rec = project.setdefault(field, [])
+        for n in names:
+            if n not in rec:
+                rec.append(n)
     _write(store)
 
 
