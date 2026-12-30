@@ -14,3 +14,139 @@ body {
   font-family: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
   font-size: 14px;
 }
+
+/* ---- markdown 排版：ChatPanel 气泡与 FilePanel 预览抽屉共用 .md ---- */
+.md {
+  line-height: 1.65;
+  word-break: break-word;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}
+
+.md p {
+  margin: 6px 0;
+}
+
+.md h1,
+.md h2,
+.md h3,
+.md h4,
+.md h5 {
+  margin: 14px 0 8px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.md h1 {
+  font-size: 1.3em;
+}
+
+.md h2 {
+  font-size: 1.18em;
+}
+
+.md h3 {
+  font-size: 1.08em;
+}
+
+.md h4,
+.md h5 {
+  font-size: 1em;
+}
+
+.md ul,
+.md ol {
+  margin: 6px 0;
+  padding-left: 22px;
+}
+
+.md li {
+  margin: 3px 0;
+}
+
+.md li > p {
+  margin: 2px 0;
+}
+
+.md blockquote {
+  margin: 8px 0;
+  padding: 4px 12px;
+  border-left: 3px solid rgba(128, 128, 128, 0.45);
+  opacity: 0.85;
+}
+
+.md code {
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  font-size: 0.88em;
+  background: rgba(128, 128, 128, 0.2);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.md pre {
+  background: rgba(24, 24, 28, 0.92);
+  color: #e3e3e6;
+  padding: 10px 12px;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 8px 0;
+}
+
+.md pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.md table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 13px;
+  max-width: 100%;
+}
+
+.md th,
+.md td {
+  border: 1px solid rgba(128, 128, 128, 0.35);
+  padding: 5px 10px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.md td {
+  white-space: normal;
+}
+
+.md th {
+  background: rgba(128, 128, 128, 0.14);
+  font-weight: 600;
+}
+
+.md a {
+  color: #4b9eff;
+  text-decoration: none;
+}
+
+.md a:hover {
+  text-decoration: underline;
+}
+
+.md hr {
+  border: 0;
+  border-top: 1px solid rgba(128, 128, 128, 0.3);
+  margin: 12px 0;
+}
+
+.md img {
+  max-width: 100%;
+  border-radius: 6px;
+}

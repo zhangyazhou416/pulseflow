@@ -456,14 +456,6 @@ onMounted(async () => {
   font-size: 12px;
 }
 
-.md :deep(pre) {
-  background: rgba(128, 128, 128, 0.15);
-  padding: 8px;
-  border-radius: 6px;
-  overflow-x: auto;
-  font-size: 12px;
-}
-
 .codeview {
   margin: 0;
   font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;

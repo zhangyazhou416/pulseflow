@@ -154,18 +154,11 @@ const argPreview = (item: ToolItem): string => {
 .bubble.assistant {
   background: rgba(128, 128, 128, 0.12);
   max-width: 92%;
+  white-space: normal; /* 内容是渲染后的 HTML，pre-wrap 会叠加双倍空行 */
 }
 
-.md :deep(p) {
-  margin: 4px 0;
-}
-
-.md :deep(pre) {
-  overflow-x: auto;
-  padding: 8px;
-  border-radius: 6px;
-  background: rgba(128, 128, 128, 0.15);
-  font-size: 12px;
+.md {
+  font-size: 13.5px;
 }
 
 .tool-card {
@@ -227,11 +220,17 @@ const argPreview = (item: ToolItem): string => {
 }
 
 .tool-detail pre {
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
   font-size: 11px;
+  line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 220px;
   overflow-y: auto;
+  background: rgba(128, 128, 128, 0.12);
+  padding: 8px 10px;
+  border-radius: 6px;
+  margin: 4px 0 0;
 }
 
 .plan-actions {
