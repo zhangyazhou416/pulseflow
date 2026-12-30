@@ -39,7 +39,16 @@ const edges = computed(() =>
       <span class="hint">实时 · 来自 psrmcp 工具调用</span>
     </div>
     <div class="flow-wrap">
-      <VueFlow v-if="store.flowNodes.length" :nodes="nodes" :edges="edges" fit-view-on-init>
+      <!-- max-zoom 封顶 1：fit-view 只自动缩小（长链），不再把少量节点放大撑满面板 -->
+      <VueFlow
+        v-if="store.flowNodes.length"
+        :nodes="nodes"
+        :edges="edges"
+        fit-view-on-init
+        :max-zoom="1"
+        :min-zoom="0.15"
+        :zoom-on-scroll="true"
+      >
         <Background :gap="16" :pattern-color="dark ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.1)'" />
         <Controls />
         <template #node-psr="{ data }">
