@@ -123,6 +123,7 @@ const CODE = [
   'txt', 'json', 'jsonl', 'log', 'csv', 'tsv', 'toml', 'yaml', 'yml',
   'py', 'sh', 'bash', 'cfg', 'ini', 'conf', 'c', 'h', 'cpp', 'hpp',
   'f', 'f90', 'out', 'err', 'lock', 'text', 'rst',
+  'par', 'tim', /* 脉冲星星历/TOA，纯文本 */
 ]
 const MAX_PREVIEW_CHARS = 400_000
 
