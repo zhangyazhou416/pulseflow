@@ -33,6 +33,17 @@ export const api = {
   fileUrl(projectId: string, path: string): string {
     return `/api/projects/${projectId}/file?path=${encodeURIComponent(path)}`
   },
+
+  // ---- 工作区级处理产物（processed_xxx，不属于任何项目）----
+  async processed(): Promise<{ name: string; path: string; mtime: string }[]> {
+    return json(await fetch('/api/processed'))
+  },
+  async processedFiles(path: string): Promise<{ path: string; children: FileEntry[] }> {
+    return json(await fetch(`/api/processed/files?path=${encodeURIComponent(path)}`))
+  },
+  processedFileUrl(path: string): string {
+    return `/api/processed/file?path=${encodeURIComponent(path)}`
+  },
 }
 
 export interface ChatRequestBody {

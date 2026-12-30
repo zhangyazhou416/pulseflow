@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import {
   NButton,
   NDrawer,
@@ -26,6 +26,38 @@ const createError = ref('')
 
 const treeData = ref<TreeOption[]>([])
 const selectedKeys = ref<string[]>([])
+
+// 工作区根下的 processed_xxx（psrmcp 处理产物，不属于任何项目目录）
+const processedTree = ref<TreeOption[]>([])
+let procTimer: ReturnType<typeof setInterval> | null = null
+
+async function refreshProcessed() {
+  try {
+    const dirs = await api.processed()
+    processedTree.value = dirs.map((d) => ({
+      key: d.path,
+      label: d.name,
+      isLeaf: false,
+      path: d.path,
+      src: 'proc',
+    }))
+  } catch {
+    /* 后端没起或无权限时静默，面板其余部分不受影响 */
+  }
+}
+
+watch(
+  () => store.streaming,
+  (streaming) => {
+    if (streaming && procTimer === null) {
+      procTimer = setInterval(refreshProcessed, 3000)
+    } else if (!streaming && procTimer !== null) {
+      clearInterval(procTimer)
+      procTimer = null
+      refreshProcessed() // 收尾再刷一次，拿到最终产物
+    }
+  },
+)
 
 const preview = ref<{ show: boolean; name: string; path: string; kind: string; content: string }>({
   show: false,
@@ -63,17 +95,23 @@ async function removeProject(p: Project) {
   await refreshProjects()
 }
 
-function toTreeOptions(children: { name: string; path: string; is_dir: boolean }[]): TreeOption[] {
+function toTreeOptions(children: { name: string; path: string; is_dir: boolean }[], src: 'proj' | 'proc' = 'proj'): TreeOption[] {
   return children.map((c) => ({
-    key: c.path,
+    key: `${src}:${c.path}`,
     label: c.name,
     isLeaf: !c.is_dir,
     path: c.path,
     is_dir: c.is_dir,
+    src,
   }))
 }
 
 async function loadDir(node: TreeOption): Promise<void> {
+  if (node.src === 'proc') {
+    const sub = await api.processedFiles(String(node.path))
+    node.children = toTreeOptions(sub.children as never, 'proc')
+    return
+  }
   if (!store.projectId || !node.path) return
   const sub = await api.files(store.projectId, String(node.path))
   node.children = toTreeOptions(sub.children as never)
@@ -87,10 +125,12 @@ function extOf(name: string): string {
 }
 
 async function onSelect(keys: (string | number)[], options: Array<TreeOption | null>) {
-  if (!keys.length || !store.projectId) return
+  if (!keys.length) return
   const node = options.find(Boolean) ?? null
   if (!node || node.is_dir) return
   const path = String(node.path)
+  const src = node.src === 'proc' ? 'proc' : 'proj'
+  if (src === 'proj' && !store.projectId) return
   const ext = extOf(String(node.label))
   let kind = 'binary'
   if (IMAGE.includes(ext)) kind = 'image'
@@ -98,7 +138,8 @@ async function onSelect(keys: (string | number)[], options: Array<TreeOption | n
   else if (TEXT.includes(ext)) kind = 'text'
   preview.value = { show: true, name: String(node.label), path, kind, content: '' }
   if (kind === 'text') {
-    const resp = await fetch(api.fileUrl(store.projectId, path))
+    const url = src === 'proc' ? api.processedFileUrl(path) : api.fileUrl(store.projectId, path)
+    const resp = await fetch(url)
     preview.value.content = await resp.text()
   }
 }
@@ -127,6 +168,7 @@ onMounted(async () => {
     workspace.value = ''
   }
   await refreshProjects()
+  await refreshProcessed()
 })
 </script>
 
@@ -181,6 +223,27 @@ onMounted(async () => {
           @update:selected-keys="onSelect"
         />
         <div v-else class="empty-hint">选择一个项目后，这里的文件可以直接让模型处理。</div>
+      </div>
+    </div>
+
+    <div class="proc-section">
+      <div class="sec-head">
+        <span class="sec-title">处理产物</span>
+        <span class="proc-hint">{{ store.streaming ? '处理中，自动刷新…' : '工作区 processed/ 输出' }}</span>
+        <NButton size="tiny" quaternary @click="refreshProcessed">刷新</NButton>
+      </div>
+      <div class="tree-wrap proc-tree">
+        <NTree
+          v-if="processedTree.length"
+          block-line
+          :data="processedTree"
+          key-field="key"
+          label-field="label"
+          children-field="children"
+          :on-load="loadDir"
+          @update:selected-keys="onSelect"
+        />
+        <div v-else class="empty-hint">暂无处理产物。跑一次处理，processed_xxx 会出现在这里。</div>
       </div>
     </div>
 
@@ -308,6 +371,28 @@ onMounted(async () => {
 .files-section {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.proc-section {
+  display: flex;
+  flex-direction: column;
+  height: 26%;
+  border-top: 1px solid rgba(128, 128, 128, 0.2);
+}
+
+.proc-hint {
+  font-size: 11px;
+  opacity: 0.55;
+  margin-right: auto;
+  margin-left: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proc-tree {
   flex: 1;
   min-height: 0;
 }

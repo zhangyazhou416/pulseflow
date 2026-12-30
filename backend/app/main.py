@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query
@@ -103,6 +104,50 @@ async def project_file(project_id: str, path: str):
     project = _project_or_404(project_id)
     try:
         target = projects.resolve_under(project["workspace"], path)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(400, str(exc))
+    if not target.is_file():
+        raise HTTPException(404, "文件不存在")
+    return FileResponse(target)
+
+
+# ---- processed artifacts (workspace-level psrmcp output, not project-scoped) ----
+
+
+def _processed_dirs() -> list:
+    ws = settings.workspace
+    try:
+        dirs = [e for e in ws.iterdir() if e.is_dir() and e.name.startswith("processed_")]
+    except OSError:
+        return []
+    dirs.sort(key=lambda p: p.name, reverse=True)
+    return dirs
+
+
+@app.get("/api/processed")
+async def processed_list():
+    out = []
+    for d in _processed_dirs()[:20]:
+        try:
+            mtime = time.strftime("%m-%d %H:%M:%S", time.localtime(d.stat().st_mtime))
+        except OSError:
+            mtime = ""
+        out.append({"name": d.name, "path": d.name, "mtime": mtime})
+    return out
+
+
+@app.get("/api/processed/files")
+async def processed_files(path: str = Query(".")):
+    try:
+        return projects.list_files(settings.workspace, path)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/processed/file")
+async def processed_file(path: str):
+    try:
+        target = projects.resolve_under(settings.workspace, path)
     except (ValueError, PermissionError) as exc:
         raise HTTPException(400, str(exc))
     if not target.is_file():
