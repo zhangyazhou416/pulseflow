@@ -80,11 +80,12 @@ async function refreshTree() {
   treeData.value = toTreeOptions(root.children)
 }
 
-function selectProject(id: string) {
+async function selectProject(id: string) {
   if (store.projectId === id) return
   store.setProject(id)
   selectedKeys.value = []
   refreshTree()
+  if (!store.streaming) await store.loadConversation(id)
 }
 
 async function removeProject(p: Project) {
@@ -174,6 +175,7 @@ async function createProject() {
     newName.value = ''
     store.setProject(p.id)
     await refreshProjects()
+    await store.loadConversation(p.id)
   } catch (err) {
     createError.value = (err as Error).message
   }
@@ -186,6 +188,7 @@ onMounted(async () => {
     workspace.value = ''
   }
   await refreshProjects()
+  if (store.projectId && !store.streaming) await store.loadConversation(store.projectId)
   await refreshProcessed()
 })
 </script>

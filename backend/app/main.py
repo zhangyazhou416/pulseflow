@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-from . import projects
+from . import conversations, projects
 from .agent import run_turn
 from .config import settings
 from .mcp import bridge
@@ -89,7 +89,29 @@ async def remove_project(project_id: str, purge: bool = Query(True)):
     # 先停掉该项目的 psrmcp 子进程，避免它持有/重建即将删除的目录
     await bridge.stop_key(project_id)
     removed = projects.delete_project(project_id, purge_processed=purge)
+    conversations.delete(project_id)
     return {"ok": True, "removed_processed": removed}
+
+
+# ---- conversation persistence (per project) ----
+
+
+class ConversationBody(BaseModel):
+    session_id: str
+    turns: list[dict]
+
+
+@app.get("/api/projects/{project_id}/conversation")
+async def get_conversation(project_id: str):
+    _project_or_404(project_id)
+    return conversations.load(project_id)
+
+
+@app.put("/api/projects/{project_id}/conversation")
+async def put_conversation(project_id: str, body: ConversationBody):
+    _project_or_404(project_id)
+    conversations.save(project_id, body.session_id, body.turns)
+    return {"ok": True}
 
 
 @app.get("/api/projects/{project_id}/files")

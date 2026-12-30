@@ -34,6 +34,25 @@ export const api = {
     return `/api/projects/${projectId}/file?path=${encodeURIComponent(path)}`
   },
 
+  // ---- 会话持久化 ----
+  async getConversation(
+    projectId: string,
+  ): Promise<{ session_id: string; turns: unknown[] } | null> {
+    return json(await fetch(`/api/projects/${projectId}/conversation`))
+  },
+  async saveConversation(
+    projectId: string,
+    data: { session_id: string; turns: unknown[] },
+  ): Promise<{ ok: boolean }> {
+    return json(
+      await fetch(`/api/projects/${projectId}/conversation`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      }),
+    )
+  },
+
   // ---- 工作区级处理产物（processed_xxx，不属于任何项目）----
   async processed(): Promise<{ name: string; path: string; mtime: string }[]> {
     return json(await fetch('/api/processed'))

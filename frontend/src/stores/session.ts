@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { streamChat } from '../api'
+import { api, streamChat } from '../api'
 import type { ChatEvent, FlowEdge, FlowNode, TextItem, ToolItem, Turn } from '../types'
 
 function shortArgs(args: Record<string, unknown>): string {
@@ -42,11 +42,57 @@ export const useSessionStore = defineStore('session', {
       this.projectId = id
       localStorage.setItem('pulseflow.project', id)
     },
+    /** 切换/进入项目时载入上次对话；没有存档就清空上下文。 */
+    async loadConversation(id: string) {
+      this.turns = []
+      this.flowNodes = []
+      this.flowEdges = []
+      try {
+        const data = await api.getConversation(id)
+        if (data && Array.isArray(data.turns)) {
+          this.sessionId = data.session_id || crypto.randomUUID()
+          this.turns = data.turns as Turn[]
+          this.rebuildFlow()
+          return
+        }
+      } catch {
+        /* 后端没起就当没有存档 */
+      }
+      this.sessionId = crypto.randomUUID()
+    },
+    /** 从 turns 里的工具卡片重建流程图节点（历史回放）。 */
+    rebuildFlow() {
+      this.flowNodes = []
+      this.flowEdges = []
+      for (const t of this.turns) {
+        for (const it of t.items) {
+          if (it.kind !== 'tool') continue
+          this.addFlowNode(it.id, it.name, shortArgs(it.arguments))
+          const node = this.flowNodes.find((n) => n.id === it.id)
+          if (node) {
+            node.status = it.status
+            node.detail = (it.summary ?? '').slice(0, 80)
+          }
+        }
+      }
+    },
+    async saveConversation() {
+      if (!this.projectId) return
+      try {
+        await api.saveConversation(this.projectId, {
+          session_id: this.sessionId,
+          turns: JSON.parse(JSON.stringify(this.turns)) as unknown[],
+        })
+      } catch {
+        /* 保存失败不打断对话 */
+      }
+    },
     newChat() {
       this.turns = []
       this.flowNodes = []
       this.flowEdges = []
       this.sessionId = crypto.randomUUID()
+      this.saveConversation()
     },
     stop() {
       this.controller?.abort()
@@ -86,6 +132,7 @@ export const useSessionStore = defineStore('session', {
       } finally {
         this.streaming = false
         this.controller = null
+        this.saveConversation()
       }
     },
     applyEvent(turn: Turn, ev: ChatEvent) {
