@@ -6,7 +6,7 @@ import {
   NDrawerContent,
   NInput,
   NModal,
-  NSelect,
+  NPopconfirm,
   NTree,
   type TreeOption,
 } from 'naive-ui'
@@ -19,9 +19,9 @@ const store = useSessionStore()
 const md = new MarkdownIt({ breaks: true })
 
 const projects = ref<Project[]>([])
+const workspace = ref('')
 const creating = ref(false)
 const newName = ref('')
-const newWorkspace = ref('')
 const createError = ref('')
 
 const treeData = ref<TreeOption[]>([])
@@ -35,9 +35,6 @@ const preview = ref<{ show: boolean; name: string; path: string; kind: string; c
   content: '',
 })
 
-const projectOptions = () =>
-  projects.value.map((p) => ({ label: p.name, value: p.id }))
-
 async function refreshProjects() {
   projects.value = await api.projects()
   if (!store.projectId && projects.value.length > 0) store.setProject(projects.value[0].id)
@@ -49,6 +46,21 @@ async function refreshTree() {
   if (!store.projectId) return
   const root = await api.files(store.projectId, '.')
   treeData.value = toTreeOptions(root.children)
+}
+
+function selectProject(id: string) {
+  if (store.projectId === id) return
+  store.setProject(id)
+  selectedKeys.value = []
+  refreshTree()
+}
+
+async function removeProject(p: Project) {
+  await api.deleteProject(p.id)
+  if (store.projectId === p.id) {
+    store.setProject(projects.value.find((x) => x.id !== p.id)?.id ?? '')
+  }
+  await refreshProjects()
 }
 
 function toTreeOptions(children: { name: string; path: string; is_dir: boolean }[]): TreeOption[] {
@@ -93,11 +105,14 @@ async function onSelect(keys: (string | number)[], options: Array<TreeOption | n
 
 async function createProject() {
   createError.value = ''
+  if (!newName.value.trim()) {
+    createError.value = '项目名称不能为空'
+    return
+  }
   try {
-    const p = await api.createProject(newName.value, newWorkspace.value)
+    const p = await api.createProject(newName.value)
     creating.value = false
     newName.value = ''
-    newWorkspace.value = ''
     store.setProject(p.id)
     await refreshProjects()
   } catch (err) {
@@ -105,52 +120,79 @@ async function createProject() {
   }
 }
 
-onMounted(refreshProjects)
+onMounted(async () => {
+  try {
+    workspace.value = (await api.health()).workspace
+  } catch {
+    workspace.value = ''
+  }
+  await refreshProjects()
+})
 </script>
 
 <template>
   <div class="files">
-    <div class="toolbar">
-      <NSelect
-        size="small"
-        style="flex: 1"
-        :value="store.projectId || null"
-        :options="projectOptions()"
-        placeholder="选择项目"
-        @update:value="(v: string) => { store.setProject(v); refreshTree() }"
-      />
-      <NButton size="small" @click="creating = true">新建</NButton>
-      <NButton size="small" quaternary @click="refreshTree">刷新</NButton>
-    </div>
-
-    <div class="tree-wrap">
-      <NTree
-        v-if="store.projectId"
-        block-line
-        :data="treeData"
-        key-field="key"
-        label-field="label"
-        children-field="children"
-        :selected-keys="selectedKeys"
-        :on-load="loadDir"
-        @update:selected-keys="onSelect"
-      />
-      <div v-else class="empty-hint">
-        <p>还没有项目。</p>
-        <p>点「新建」，把工作目录指向 psrmcp 的数据目录（例如 psrmcp/ws 或观测数据所在目录）。</p>
+    <div class="proj-section">
+      <div class="sec-head">
+        <span class="sec-title">项目</span>
+        <NButton size="tiny" @click="creating = true">＋ 新建</NButton>
+      </div>
+      <div class="ws-path" :title="workspace">工作区：{{ workspace || '…' }}</div>
+      <div class="proj-list">
+        <div
+          v-for="p in projects"
+          :key="p.id"
+          class="proj-row"
+          :class="{ active: p.id === store.projectId }"
+          @click="selectProject(p.id)"
+        >
+          <div class="proj-text">
+            <div class="proj-name">{{ p.name }}</div>
+            <div class="proj-time">{{ p.created_at }}</div>
+          </div>
+          <NPopconfirm @positive-click="removeProject(p)">
+            <template #trigger>
+              <NButton class="proj-del" quaternary size="tiny" @click.stop>删除</NButton>
+            </template>
+            只从列表移除「{{ p.name }}」，不会删除工作区里的文件。确认？
+          </NPopconfirm>
+        </div>
+        <div v-if="projects.length === 0" class="empty-hint">
+          还没有项目。点「＋ 新建」在工作区里开一个。
+        </div>
       </div>
     </div>
 
-    <NModal v-model:show="creating" preset="card" title="新建项目" style="width: 460px">
+    <div class="files-section">
+      <div class="sec-head">
+        <span class="sec-title">文件</span>
+        <NButton size="tiny" quaternary @click="refreshTree">刷新</NButton>
+      </div>
+      <div class="tree-wrap">
+        <NTree
+          v-if="store.projectId"
+          block-line
+          :data="treeData"
+          key-field="key"
+          label-field="label"
+          children-field="children"
+          :selected-keys="selectedKeys"
+          :on-load="loadDir"
+          @update:selected-keys="onSelect"
+        />
+        <div v-else class="empty-hint">选择一个项目后，这里的文件可以直接让模型处理。</div>
+      </div>
+    </div>
+
+    <NModal v-model:show="creating" preset="card" title="新建项目" style="width: 420px">
       <div class="form">
         <label>项目名称</label>
-        <NInput v-model:value="newName" placeholder="如：M87 2024 观测" />
-        <label>工作目录（绝对路径）</label>
-        <NInput v-model:value="newWorkspace" placeholder="/home/you/data/m87" />
+        <NInput v-model:value="newName" placeholder="如：M87 2024 观测" @keydown.enter="createProject" />
+        <div class="form-tip">会在 psrmcp 工作区的 projects/ 下创建同名目录，数据放进去即可处理。</div>
         <div v-if="createError" class="error">{{ createError }}</div>
         <div class="form-actions">
           <NButton size="small" @click="creating = false">取消</NButton>
-          <NButton size="small" type="primary" :disabled="!newWorkspace.trim()" @click="createProject">
+          <NButton size="small" type="primary" :disabled="!newName.trim()" @click="createProject">
             创建
           </NButton>
         </div>
@@ -183,24 +225,104 @@ onMounted(refreshProjects)
   height: 100%;
 }
 
-.toolbar {
+.proj-section {
   display: flex;
-  gap: 6px;
-  padding: 10px;
+  flex-direction: column;
+  max-height: 45%;
   border-bottom: 1px solid rgba(128, 128, 128, 0.2);
+}
+
+.sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 2px;
+}
+
+.sec-title {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.8;
+}
+
+.ws-path {
+  padding: 0 10px 6px;
+  font-size: 11px;
+  opacity: 0.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proj-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2px 6px 6px;
+}
+
+.proj-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  border-left: 3px solid transparent;
+}
+
+.proj-row:hover {
+  background: rgba(128, 128, 128, 0.12);
+}
+
+.proj-row.active {
+  background: rgba(64, 128, 255, 0.14);
+  border-left-color: #4098fc;
+}
+
+.proj-row .proj-del {
+  visibility: hidden;
+}
+
+.proj-row:hover .proj-del {
+  visibility: visible;
+}
+
+.proj-text {
+  min-width: 0;
+}
+
+.proj-name {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proj-time {
+  font-size: 11px;
+  opacity: 0.5;
+  margin-top: 1px;
+}
+
+.files-section {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .tree-wrap {
   flex: 1;
   overflow: auto;
-  padding: 8px;
+  padding: 4px 8px 8px;
   font-size: 13px;
 }
 
 .empty-hint {
-  padding: 16px;
+  padding: 12px;
   font-size: 12px;
-  opacity: 0.65;
+  opacity: 0.6;
   line-height: 1.7;
 }
 
@@ -214,6 +336,13 @@ onMounted(refreshProjects)
   font-size: 12px;
   opacity: 0.7;
   margin-top: 8px;
+}
+
+.form-tip {
+  font-size: 11px;
+  opacity: 0.55;
+  line-height: 1.6;
+  margin-top: 4px;
 }
 
 .form-actions {

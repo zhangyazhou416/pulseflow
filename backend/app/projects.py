@@ -1,14 +1,16 @@
 """Project store (JSON file) + safe workspace file listing.
 
-A project maps to a directory on disk (usually a psrmcp workspace or an
-observation directory). All path access is contained via resolve() checks.
+psrmcp 被它的配置锁定在一个工作区里，所以项目 = 工作区下的一个子目录
+（ws/projects/<名称>-<id>）。新建项目就是在这个工作区里开一个新目录，
+全部路径访问都经 resolve() 越界检查。
 """
 import json
+import re
 import time
 import uuid
 from pathlib import Path
 
-from .config import DATA_DIR
+from .config import DATA_DIR, settings
 
 STORE_PATH = DATA_DIR / "projects.json"
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".svg", ".gif", ".pdf"}
@@ -30,15 +32,23 @@ def list_projects() -> list[dict]:
     return sorted(_read().values(), key=lambda p: p["created_at"])
 
 
-def create_project(name: str, workspace: str) -> dict:
-    ws = Path(workspace).expanduser().resolve()
+def create_project(name: str) -> dict:
+    """在工作区的 projects/ 下建一个新项目目录，作为左侧列表的一个新条目。"""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("项目名称不能为空")
+    ws = settings.workspace
     if not ws.is_dir():
-        raise ValueError(f"工作目录不存在或不是目录: {ws}")
+        raise ValueError(f"psrmcp 工作区不存在: {ws}")
+    safe = re.sub(r'[/\\:*?"<>|\s]+', "-", name).strip("-") or "project"
+    pid = uuid.uuid4().hex[:12]
+    root = ws / "projects" / f"{safe}-{pid[:6]}"
+    root.mkdir(parents=True, exist_ok=True)
     store = _read()
     project = {
-        "id": uuid.uuid4().hex[:12],
-        "name": name.strip() or ws.name,
-        "workspace": str(ws),
+        "id": pid,
+        "name": name,
+        "workspace": str(root),
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     store[project["id"]] = project

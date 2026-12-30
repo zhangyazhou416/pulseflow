@@ -46,7 +46,12 @@ async def health():
         tool_count = len(await bridge.list_tools())
     except Exception as exc:
         raise HTTPException(502, f"psrmcp 不可用: {exc}")
-    return {"status": "ok", "model": settings.llm_model, "psrmcp_tools": tool_count}
+    return {
+        "status": "ok",
+        "model": settings.llm_model,
+        "psrmcp_tools": tool_count,
+        "workspace": str(settings.workspace),
+    }
 
 
 @app.get("/api/tools")
@@ -62,7 +67,7 @@ async def tools():
 
 class ProjectBody(BaseModel):
     name: str
-    workspace: str
+    workspace: str | None = None  # 已废弃：工作区由 psrmcp 配置唯一确定
 
 
 @app.get("/api/projects")
@@ -73,7 +78,7 @@ async def get_projects():
 @app.post("/api/projects")
 async def post_project(body: ProjectBody):
     try:
-        return projects.create_project(body.name, body.workspace)
+        return projects.create_project(body.name)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 

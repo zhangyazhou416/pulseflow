@@ -9,18 +9,18 @@ async function json<T>(resp: Response): Promise<T> {
 }
 
 export const api = {
-  async health(): Promise<{ status: string; model: string; psrmcp_tools: number }> {
+  async health(): Promise<{ status: string; model: string; psrmcp_tools: number; workspace: string }> {
     return json(await fetch('/api/health'))
   },
   async projects(): Promise<Project[]> {
     return json(await fetch('/api/projects'))
   },
-  async createProject(name: string, workspace: string): Promise<Project> {
+  async createProject(name: string): Promise<Project> {
     return json(
       await fetch('/api/projects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, workspace }),
+        body: JSON.stringify({ name }),
       }),
     )
   },
