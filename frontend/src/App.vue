@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { NConfigProvider, NGlobalStyle, darkTheme, dateZhCN, zhCN } from 'naive-ui'
 import ChatPanel from './components/ChatPanel.vue'
 import FilePanel from './components/FilePanel.vue'
@@ -7,6 +7,45 @@ import FlowPanel from './components/FlowPanel.vue'
 import { dark, toggleTheme } from './theme'
 
 const theme = computed(() => (dark.value ? darkTheme : null))
+
+// 流程面板宽度：拖拽条调整，280px ~ 60% 视口，持久化，双击复位
+const DEFAULT_FLOW_W = 380
+const KEY = 'pf-flow-width'
+
+function clampW(w: number): number {
+  const min = 280
+  const max = Math.max(min, Math.floor(window.innerWidth * 0.6))
+  return Math.min(max, Math.max(min, w))
+}
+
+const flowWidth = ref(clampW(Number(localStorage.getItem(KEY)) || DEFAULT_FLOW_W))
+const dragging = ref(false)
+let startX = 0
+let startW = 0
+
+function onDragStart(e: PointerEvent) {
+  dragging.value = true
+  startX = e.clientX
+  startW = flowWidth.value
+  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+}
+
+function onDragMove(e: PointerEvent) {
+  if (!dragging.value) return
+  flowWidth.value = clampW(startW + (startX - e.clientX))
+}
+
+function onDragEnd(e: PointerEvent) {
+  if (!dragging.value) return
+  dragging.value = false
+  ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
+  localStorage.setItem(KEY, String(flowWidth.value))
+}
+
+function resetFlowWidth() {
+  flowWidth.value = DEFAULT_FLOW_W
+  localStorage.setItem(KEY, String(DEFAULT_FLOW_W))
+}
 </script>
 
 <template>
@@ -21,9 +60,18 @@ const theme = computed(() => (dark.value ? darkTheme : null))
         </div>
         <button class="ghost" @click="toggleTheme">{{ dark ? '☀ 浅色' : '🌙 深色' }}</button>
       </header>
-      <main class="panels">
+      <main class="panels" :class="{ dragging }" :style="{ '--flow-w': flowWidth + 'px' }">
         <FilePanel class="panel panel-left" />
         <ChatPanel class="panel panel-center" />
+        <div
+          class="flow-resizer"
+          title="拖拽调整流程面板宽度 · 双击复位"
+          @pointerdown="onDragStart"
+          @pointermove="onDragMove"
+          @pointerup="onDragEnd"
+          @pointercancel="onDragEnd"
+          @dblclick="resetFlowWidth"
+        />
         <FlowPanel class="panel panel-right" />
       </main>
     </div>
@@ -68,7 +116,7 @@ const theme = computed(() => (dark.value ? darkTheme : null))
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr) 380px;
+  grid-template-columns: 300px minmax(0, 1fr) 6px var(--flow-w, 380px);
 }
 
 .panel {
@@ -76,15 +124,31 @@ const theme = computed(() => (dark.value ? darkTheme : null))
   overflow: hidden;
 }
 
-.panel-left,
-.panel-right {
+.panel-left {
   border-right: 1px solid rgba(128, 128, 128, 0.2);
+}
+
+.flow-resizer {
+  cursor: col-resize;
+  border-left: 1px solid rgba(128, 128, 128, 0.2);
+}
+
+.flow-resizer:hover,
+.dragging .flow-resizer {
+  background: rgba(64, 128, 255, 0.3);
+}
+
+.dragging,
+.dragging * {
+  cursor: col-resize !important;
+  user-select: none;
 }
 
 @media (max-width: 1100px) {
   .panels {
     grid-template-columns: 240px minmax(0, 1fr);
   }
+  .flow-resizer,
   .panel-right {
     display: none;
   }
