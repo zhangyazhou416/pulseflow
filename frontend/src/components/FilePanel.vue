@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   NButton,
   NDrawer,
@@ -23,6 +23,8 @@ const workspace = ref('')
 const creating = ref(false)
 const newName = ref('')
 const createError = ref('')
+
+const currentProject = computed(() => projects.value.find((p) => p.id === store.projectId))
 
 const treeData = ref<TreeOption[]>([])
 const selectedKeys = ref<string[]>([])
@@ -309,7 +311,7 @@ onMounted(async () => {
       </div>
       <div class="tree-wrap">
         <NTree
-          v-if="store.projectId"
+          v-if="store.projectId && treeData.length"
           block-line
           :data="treeData"
           key-field="key"
@@ -319,6 +321,11 @@ onMounted(async () => {
           :on-load="loadDir"
           @update:selected-keys="onSelect"
         />
+        <div v-else-if="store.projectId" class="empty-hint">
+          项目目录是空的。把数据文件（<code>.dada / .fil / .ar / .fits</code> 等）放进
+          <code class="ws-file-path">{{ currentProject?.workspace ?? '项目目录' }}</code>
+          ，它们就会出现在这里，然后可以直接在对话里让模型处理。
+        </div>
         <div v-else class="empty-hint">选择一个项目后，这里的文件可以直接让模型处理。</div>
       </div>
     </div>
@@ -530,6 +537,13 @@ onMounted(async () => {
   font-size: 12px;
   opacity: 0.6;
   line-height: 1.7;
+}
+
+.ws-file-path {
+  word-break: break-all;
+  background: rgba(128, 128, 128, 0.14);
+  padding: 1px 4px;
+  border-radius: 4px;
 }
 
 .form {
