@@ -4,6 +4,7 @@ import { Handle, Position, VueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { useSessionStore } from '../stores/session'
+import { dark } from '../theme'
 import type { Node } from '@vue-flow/core'
 
 import '@vue-flow/core/dist/style.css'
@@ -32,14 +33,14 @@ const edges = computed(() =>
 </script>
 
 <template>
-  <div class="flow">
+  <div class="flow" :class="dark ? 'is-dark' : 'is-light'">
     <div class="flow-head">
       <span>处理流程</span>
       <span class="hint">实时 · 来自 psrmcp 工具调用</span>
     </div>
     <div class="flow-wrap">
       <VueFlow v-if="store.flowNodes.length" :nodes="nodes" :edges="edges" fit-view-on-init>
-        <Background />
+        <Background :gap="16" :pattern-color="dark ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.1)'" />
         <Controls />
         <template #node-psr="{ data }">
           <div class="psr-node" :class="`is-${data.status}`">
@@ -160,5 +161,24 @@ const edges = computed(() =>
   font-size: 12px;
   opacity: 0.65;
   line-height: 1.7;
+}
+
+/* vue-flow 自带的 Controls / 连线是硬编码浅色，深色主题下要反色 */
+.is-dark :deep(.vue-flow__controls) {
+  background: rgba(30, 30, 34, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.is-dark :deep(.vue-flow__controls-button) {
+  background: transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.is-dark :deep(.vue-flow__controls-button svg) {
+  fill: rgba(255, 255, 255, 0.78);
+}
+
+.is-dark :deep(.vue-flow__edge-path) {
+  stroke: rgba(255, 255, 255, 0.4);
 }
 </style>

@@ -1,23 +1,25 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { NConfigProvider, darkTheme, dateZhCN, zhCN } from 'naive-ui'
+import { computed } from 'vue'
+import { NConfigProvider, NGlobalStyle, darkTheme, dateZhCN, zhCN } from 'naive-ui'
 import ChatPanel from './components/ChatPanel.vue'
 import FilePanel from './components/FilePanel.vue'
 import FlowPanel from './components/FlowPanel.vue'
+import { dark, toggleTheme } from './theme'
 
-const dark = ref(true)
 const theme = computed(() => (dark.value ? darkTheme : null))
 </script>
 
 <template>
   <NConfigProvider :theme="theme" :locale="zhCN" :date-locale="dateZhCN" style="height: 100%">
+    <!-- 把主题同步到 body 背景/文字色：没有它页面永远是白底，深色组件全隐形 -->
+    <NGlobalStyle />
     <div class="app">
       <header class="topbar">
         <div class="brand">
           🛰️ <strong>PulseFlow</strong>
           <span class="sub">脉冲星数据处理工作台 · powered by psrmcp</span>
         </div>
-        <button class="ghost" @click="dark = !dark">{{ dark ? '☀ 浅色' : '🌙 深色' }}</button>
+        <button class="ghost" @click="toggleTheme">{{ dark ? '☀ 浅色' : '🌙 深色' }}</button>
       </header>
       <main class="panels">
         <FilePanel class="panel panel-left" />
