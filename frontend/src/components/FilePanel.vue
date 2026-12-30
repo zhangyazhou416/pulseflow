@@ -27,6 +27,49 @@ const createError = ref('')
 const treeData = ref<TreeOption[]>([])
 const selectedKeys = ref<string[]>([])
 
+// ---- 三区高度竖向拖拽：项目区（上边往下拖=变高）、处理产物区（下边往上拖=变高）----
+const panelEl = ref<HTMLElement | null>(null)
+
+function makeVResizer(key: string, def: number, min: number, invert = false) {
+  const saved = Number(localStorage.getItem(key))
+  const h = ref(saved >= min ? saved : def)
+  const resizing = ref(false)
+  let sy = 0
+  let sh = 0
+
+  function clamp(v: number): number {
+    const total = panelEl.value?.clientHeight ?? 640
+    // 另一区 + 两条拖拽条 + 文件区保底
+    const floor = 150 + 12 + 140
+    const max = Math.max(min + 60, total - floor)
+    return Math.min(max, Math.max(min, v))
+  }
+  function down(e: PointerEvent) {
+    resizing.value = true
+    sy = e.clientY
+    sh = h.value
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+  function move(e: PointerEvent) {
+    if (!resizing.value) return
+    h.value = clamp(sh + (invert ? sy - e.clientY : e.clientY - sy))
+  }
+  function up(e: PointerEvent) {
+    if (!resizing.value) return
+    resizing.value = false
+    ;(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId)
+    localStorage.setItem(key, String(h.value))
+  }
+  function reset() {
+    h.value = def
+    localStorage.setItem(key, String(def))
+  }
+  return { h, resizing, down, move, up, reset }
+}
+
+const projRz = makeVResizer('pf-left-proj-h', 190, 96)
+const procRz = makeVResizer('pf-left-proc-h', 170, 84, true)
+
 // 工作区根下的 processed_xxx（psrmcp 处理产物，不属于任何项目目录）
 const processedTree = ref<TreeOption[]>([])
 let procTimer: ReturnType<typeof setInterval> | null = null
@@ -212,7 +255,12 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="files">
+  <div
+    ref="panelEl"
+    class="files"
+    :class="{ 'v-dragging': projRz.resizing.value || procRz.resizing.value }"
+    :style="{ '--proj-h': projRz.h.value + 'px', '--proc-h': procRz.h.value + 'px' }"
+  >
     <div class="proj-section">
       <div class="sec-head">
         <span class="sec-title">项目</span>
@@ -244,6 +292,16 @@ onMounted(async () => {
       </div>
     </div>
 
+    <div
+      class="v-resizer"
+      title="拖拽调整项目区高度 · 双击复位"
+      @pointerdown="projRz.down"
+      @pointermove="projRz.move"
+      @pointerup="projRz.up"
+      @pointercancel="projRz.up"
+      @dblclick="projRz.reset"
+    />
+
     <div class="files-section">
       <div class="sec-head">
         <span class="sec-title">文件</span>
@@ -264,6 +322,16 @@ onMounted(async () => {
         <div v-else class="empty-hint">选择一个项目后，这里的文件可以直接让模型处理。</div>
       </div>
     </div>
+
+    <div
+      class="v-resizer"
+      title="拖拽调整处理产物区高度 · 双击复位"
+      @pointerdown="procRz.down"
+      @pointermove="procRz.move"
+      @pointerup="procRz.up"
+      @pointercancel="procRz.up"
+      @dblclick="procRz.reset"
+    />
 
     <div class="proc-section">
       <div class="sec-head">
@@ -327,8 +395,8 @@ onMounted(async () => {
 .proj-section {
   display: flex;
   flex-direction: column;
-  max-height: 45%;
-  border-bottom: 1px solid rgba(128, 128, 128, 0.2);
+  height: var(--proj-h, 190px);
+  flex-shrink: 0;
 }
 
 .sec-head {
@@ -411,11 +479,28 @@ onMounted(async () => {
   min-height: 0;
 }
 
+.v-resizer {
+  height: 6px;
+  flex-shrink: 0;
+  cursor: row-resize;
+}
+
+.v-resizer:hover,
+.v-dragging .v-resizer {
+  background: rgba(64, 128, 255, 0.3);
+}
+
+.v-dragging,
+.v-dragging * {
+  cursor: row-resize !important;
+  user-select: none;
+}
+
 .proc-section {
   display: flex;
   flex-direction: column;
-  height: 26%;
-  border-top: 1px solid rgba(128, 128, 128, 0.2);
+  height: var(--proc-h, 170px);
+  flex-shrink: 0;
 }
 
 .proc-hint {
