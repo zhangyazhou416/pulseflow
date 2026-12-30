@@ -1,0 +1,65 @@
+# PulseFlow
+
+脉冲星数据处理工作台 —— Claude 风格的网页对话框，内嵌 [psrmcp](https://github.com/zhangyazhou416/psrmcp)（MCP 服务器）与任意 OpenAI 兼容大模型。
+
+## 架构
+
+```
+┌─────────────────────────── 浏览器 ───────────────────────────┐
+│  文件面板        │   对话面板            │  流程面板          │
+│  (项目工作区)    │   (流式回复+工具卡片)  │  (Vue Flow DAG)   │
+└───────────────┴───────────┬───────────┴────────────────────┘
+                            │ POST /api/chat (SSE 事件流)
+                   ┌────────┴────────┐
+                   │  backend (FastAPI)  │
+                   │  · agent 循环       │  LLM ←→ 工具循环
+                   │  · projects 管理    │
+                   └───────┬──────┬──────┘
+              stdio MCP │        │ OpenAI 兼容 API
+        ┌───────────────┴──┐   ┌─┴──────────────┐
+        │ psrmcp (MCP 服务器) │   │ DeepSeek/Qwen/… │
+        │ 52 个工具·任务队列 │   └────────────────┘
+        │ workflow 状态·工件 │
+        └──────────────────┘
+```
+
+- **保留 MCP 作为边界**：pulseflow 不 import psrmcp 内部代码，只通过协议调用，两个仓库独立演进。
+- **一个 psrmcp 进程服务所有会话**：任务队列和 workflow 状态在 psrmcp 侧持久化（SQLite）。
+- **事件协议**（chat SSE）：`message_delta` / `tool_start` / `tool_end` / `plan` / `done` / `error`，
+  每个工具调用同时生成一个流程图节点。
+
+## 运行
+
+后端（uv）：
+
+```bash
+cd backend
+cp .env.example .env        # 填 LLM_API_KEY；PSRMCP_COMMAND 按需修改
+uv sync
+uv run uvicorn app.main:app --port 8000
+```
+
+前端（Node 20+）：
+
+```bash
+cd frontend
+npm install
+npm run dev                 # http://localhost:5173，/api 已代理到 8000
+```
+
+健康检查：`curl localhost:8000/api/health` 应返回 psrmcp 工具数量。
+
+## 使用
+
+1. 左侧「新建」项目：名称 + 工作目录绝对路径（指向 psrmcp 工作区或观测数据目录）。
+2. 中间对话框描述需求；`plan_processing` 生成的计划会出现在工具卡片上，点「确认执行」后模型才会 `workflow_run`。
+3. 右侧流程图实时显示每次工具调用的状态（运行中 / 完成 / 失败）。
+
+## 路线图
+
+- [x] v0：对话 + 工具卡片 + 项目文件树 + 实时流程图骨架
+- [ ] 计划确认卡片内联编辑（改参数再执行）
+- [ ] 流程图从 psrmcp `workflow_run` 持久化状态渲染（不止单轮链式）
+- [ ] 工具结果领域化渲染：plot 工件直出图、catalog 表格、quality 徽标
+- [ ] 文件面板常用操作直达工具（不经过 LLM）
+- [ ] 会话持久化与历史回放

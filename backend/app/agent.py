@@ -1,0 +1,131 @@
+"""Conversation loop: OpenAI-compatible LLM <-> psrmcp tools, emitting UI events."""
+import json
+import logging
+from typing import Any, Callable
+
+from openai import AsyncOpenAI
+
+from .config import settings
+from .mcp import bridge, tool_result_text
+
+log = logging.getLogger(__name__)
+
+SYSTEM_PROMPT = """你是 PulseFlow，一个网页端的脉冲星数据处理助手，通过 psrmcp（MCP 服务器）驱动真实的脉冲星软件栈（dspsr / PSRCHIVE / tempo2 / PINT / psrcat / PRESTO）。
+
+行为准则：
+- 所有数据处理必须通过 psrmcp 工具完成；不要编造命令行用法或自己写脚本。
+- plan_processing 返回处理计划时，先向用户复述计划要点并等待确认，用户确认后再调用 workflow_run。不要替用户直接确认。
+- 长任务返回 job_id 时，用 job_get(wait_s=30) 等待完成，不要声称任务已完成。
+- 工具返回末尾通常带“复现命令 / 调用流程”，在回复里只需汇总给出一次，不要每步重复。
+- 用户使用中文时用中文回答；保持简洁、给出科学上正确的解释。"""
+
+EventEmitter = Callable[[dict], None]
+
+
+def to_openai_tool(tool: Any) -> dict:
+    schema = tool.inputSchema or {"type": "object", "properties": {}}
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description or "",
+            "parameters": schema,
+        },
+    }
+
+
+async def run_turn(
+    history: list[dict],
+    project_summary: str | None,
+    emit: EventEmitter,
+) -> str:
+    """Run one user turn to completion, emitting protocol events via ``emit``.
+
+    Event shapes (all dicts with a "type" key):
+      message_delta {text}                  streamed assistant text
+      tool_start    {id, name, arguments}   a psrmcp tool call begins
+      tool_end      {id, ok, summary}       tool finished; summary is a text preview
+      plan          {id, text}              plan_processing output awaiting confirmation
+      done          {}                      turn finished
+      error         {message}
+    """
+    client = AsyncOpenAI(base_url=settings.llm_base_url, api_key=settings.llm_api_key)
+    tools = [to_openai_tool(t) for t in await bridge.list_tools()]
+
+    convo: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
+    if project_summary:
+        convo.append({"role": "system", "content": f"当前项目上下文：\n{project_summary}"})
+    convo.extend(history)
+
+    final_text = ""
+    for _ in range(settings.max_tool_iterations):
+        stream = await client.chat.completions.create(
+            model=settings.llm_model,
+            messages=convo,  # type: ignore[arg-type]
+            tools=tools,
+            stream=True,
+        )
+        text_parts: list[str] = []
+        calls: dict[int, dict] = {}
+        async for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta is None:
+                continue
+            if delta.content:
+                text_parts.append(delta.content)
+                emit({"type": "message_delta", "text": delta.content})
+            for tc in delta.tool_calls or []:
+                slot = calls.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
+                if tc.id:
+                    slot["id"] = tc.id
+                if tc.function and tc.function.name:
+                    slot["name"] = tc.function.name
+                if tc.function and tc.function.arguments:
+                    slot["arguments"] += tc.function.arguments
+
+        final_text = "".join(text_parts)
+        if not calls:
+            emit({"type": "done"})
+            return final_text
+
+        ordered = sorted(calls.items())
+        convo.append({
+            "role": "assistant",
+            "content": final_text or None,
+            "tool_calls": [
+                {
+                    "id": slot["id"] or f"call_{idx}",
+                    "type": "function",
+                    "function": {"name": slot["name"], "arguments": slot["arguments"] or "{}"},
+                }
+                for idx, slot in ordered
+            ],
+        })
+
+        for idx, slot in ordered:
+            call_id = slot["id"] or f"call_{idx}"
+            name = slot["name"]
+            try:
+                arguments = json.loads(slot["arguments"] or "{}")
+                if not isinstance(arguments, dict):
+                    arguments = {}
+            except json.JSONDecodeError:
+                arguments = {}
+            emit({"type": "tool_start", "id": call_id, "name": name, "arguments": arguments})
+            try:
+                result = await bridge.call_tool(name, arguments)
+                content = tool_result_text(result)
+                ok = not bool(getattr(result, "isError", False))
+            except Exception as exc:  # noqa: BLE001 - tool errors must reach the model
+                log.exception("tool %s failed", name)
+                content = f"工具执行失败: {exc}"
+                ok = False
+            emit({"type": "tool_end", "id": call_id, "ok": ok, "summary": content[:600]})
+            if name == "plan_processing":
+                emit({"type": "plan", "id": call_id, "text": content[:8000]})
+            convo.append({"role": "tool", "tool_call_id": call_id, "content": content})
+
+    emit({"type": "error", "message": "已达到单轮工具调用上限，请继续对话或新建会话。"})
+    return final_text

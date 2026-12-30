@@ -1,0 +1,80 @@
+import type { ChatEvent, FileEntry, Project } from './types'
+
+async function json<T>(resp: Response): Promise<T> {
+  if (!resp.ok) {
+    const detail = await resp.json().catch(() => ({}))
+    throw new Error((detail as { detail?: string }).detail ?? `HTTP ${resp.status}`)
+  }
+  return resp.json() as Promise<T>
+}
+
+export const api = {
+  async health(): Promise<{ status: string; model: string; psrmcp_tools: number }> {
+    return json(await fetch('/api/health'))
+  },
+  async projects(): Promise<Project[]> {
+    return json(await fetch('/api/projects'))
+  },
+  async createProject(name: string, workspace: string): Promise<Project> {
+    return json(
+      await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, workspace }),
+      }),
+    )
+  },
+  async deleteProject(id: string): Promise<{ ok: boolean }> {
+    return json(await fetch(`/api/projects/${id}`, { method: 'DELETE' }))
+  },
+  async files(projectId: string, path = '.'): Promise<{ path: string; children: FileEntry[] }> {
+    return json(await fetch(`/api/projects/${projectId}/files?path=${encodeURIComponent(path)}`))
+  },
+  fileUrl(projectId: string, path: string): string {
+    return `/api/projects/${projectId}/file?path=${encodeURIComponent(path)}`
+  },
+}
+
+export interface ChatRequestBody {
+  session_id: string
+  message: string
+  project_id: string | null
+  history: { role: string; content: string }[]
+}
+
+/** POST + SSE 流式读取（EventSource 只支持 GET，所以自己解析 SSE 帧）。 */
+export async function streamChat(
+  body: ChatRequestBody,
+  onEvent: (ev: ChatEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const resp = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!resp.ok || !resp.body) throw new Error(`HTTP ${resp.status}`)
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let idx: number
+    while ((idx = buffer.indexOf('\n\n')) >= 0) {
+      const frame = buffer.slice(0, idx)
+      buffer = buffer.slice(idx + 2)
+      for (const line of frame.split('\n')) {
+        if (line.startsWith('data: ')) {
+          try {
+            onEvent(JSON.parse(line.slice(6)) as ChatEvent)
+          } catch {
+            // 忽略残缺帧
+          }
+        }
+      }
+    }
+  }
+}

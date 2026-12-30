@@ -1,0 +1,158 @@
+"""PulseFlow FastAPI application: chat SSE + project/file API + psrmcp tool listing."""
+import asyncio
+import json
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
+
+from . import projects
+from .agent import run_turn
+from .config import settings
+from .mcp import bridge
+
+logging.basicConfig(level=logging.INFO)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await bridge.start()
+    yield
+    await bridge.stop()
+
+
+app = FastAPI(title="PulseFlow", version="0.1.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def _project_or_404(project_id: str) -> dict:
+    try:
+        return projects.get_project(project_id)
+    except KeyError:
+        raise HTTPException(404, "项目不存在")
+
+
+@app.get("/api/health")
+async def health():
+    try:
+        tool_count = len(await bridge.list_tools())
+    except Exception as exc:
+        raise HTTPException(502, f"psrmcp 不可用: {exc}")
+    return {"status": "ok", "model": settings.llm_model, "psrmcp_tools": tool_count}
+
+
+@app.get("/api/tools")
+async def tools():
+    return [
+        {"name": t.name, "description": (t.description or "").splitlines()[0] if t.description else ""}
+        for t in await bridge.list_tools()
+    ]
+
+
+# ---- projects ----
+
+
+class ProjectBody(BaseModel):
+    name: str
+    workspace: str
+
+
+@app.get("/api/projects")
+async def get_projects():
+    return projects.list_projects()
+
+
+@app.post("/api/projects")
+async def post_project(body: ProjectBody):
+    try:
+        return projects.create_project(body.name, body.workspace)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.delete("/api/projects/{project_id}")
+async def remove_project(project_id: str):
+    projects.delete_project(project_id)
+    return {"ok": True}
+
+
+@app.get("/api/projects/{project_id}/files")
+async def project_files(project_id: str, path: str = Query(".")):
+    project = _project_or_404(project_id)
+    try:
+        return projects.list_files(project["workspace"], path)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/projects/{project_id}/file")
+async def project_file(project_id: str, path: str):
+    project = _project_or_404(project_id)
+    try:
+        target = projects.resolve_under(project["workspace"], path)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(400, str(exc))
+    if not target.is_file():
+        raise HTTPException(404, "文件不存在")
+    return FileResponse(target)
+
+
+# ---- chat (SSE) ----
+
+
+class ChatBody(BaseModel):
+    session_id: str
+    message: str
+    project_id: str | None = None
+    history: list[dict] = []
+
+
+def _project_summary(project_id: str | None) -> str | None:
+    if not project_id:
+        return None
+    try:
+        project = projects.get_project(project_id)
+    except KeyError:
+        return None
+    return f"项目 {project['name']}，工作目录 {project['workspace']}"
+
+
+@app.post("/api/chat")
+async def chat(body: ChatBody):
+    queue: asyncio.Queue = asyncio.Queue()
+
+    def emit(event: dict) -> None:
+        queue.put_nowait(event)
+
+    async def worker() -> None:
+        try:
+            await run_turn(body.history, _project_summary(body.project_id), emit)
+        except Exception as exc:  # noqa: BLE001 - every failure must reach the UI
+            queue.put_nowait({"type": "error", "message": str(exc)})
+        finally:
+            queue.put_nowait({"type": "__end__"})
+
+    async def gen():
+        task = asyncio.create_task(worker())
+        try:
+            while True:
+                event = await queue.get()
+                if event["type"] == "__end__":
+                    break
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        finally:
+            task.cancel()
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
