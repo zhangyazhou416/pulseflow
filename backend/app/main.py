@@ -146,7 +146,38 @@ class DataRootBody(BaseModel):
 
 @app.get("/api/dataroots")
 async def get_dataroots():
-    return {"workspace": str(settings.workspace), "extra_roots": config.load_extra_roots()}
+    roots = [str(r) for r in config.EFFECTIVE_CONFIG.get("data", {}).get("read_roots", [])]
+    return {"workspace": str(settings.workspace), "extra_roots": config.load_extra_roots(), "roots": roots}
+
+
+def _validated_root(root: str) -> Path:
+    """根必须在 psrmcp 生效配置的 read_roots 白名单内，否则拒绝浏览。"""
+    allow = [str(r) for r in config.EFFECTIVE_CONFIG.get("data", {}).get("read_roots", [])]
+    rp = str(Path(root).expanduser().resolve())
+    if rp not in allow:
+        raise HTTPException(400, f"目录不在 read_roots 白名单内: {root}")
+    return rp
+
+
+@app.get("/api/roots/files")
+async def roots_files(root: str = Query(...), path: str = Query(".")):
+    rp = _validated_root(root)
+    try:
+        return projects.list_files(str(rp), path)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(400, str(exc))
+
+
+@app.get("/api/roots/file")
+async def roots_file(root: str = Query(...), path: str = Query(...)):
+    rp = _validated_root(root)
+    try:
+        target = projects.resolve_under(str(rp), path)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(400, str(exc))
+    if not target.is_file():
+        raise HTTPException(404, "文件不存在")
+    return FileResponse(target)
 
 
 @app.post("/api/dataroots")

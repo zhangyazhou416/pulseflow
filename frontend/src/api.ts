@@ -64,6 +64,21 @@ export const api = {
     return `/api/processed/file?path=${encodeURIComponent(path)}`
   },
 
+  // ---- read_roots 多根浏览 ----
+  async rootsFiles(
+    root: string,
+    path = '.',
+  ): Promise<{ path: string; children: FileEntry[] }> {
+    return json(
+      await fetch(
+        `/api/roots/files?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`,
+      ),
+    )
+  },
+  rootsFileUrl(root: string, path: string): string {
+    return `/api/roots/file?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`
+  },
+
   // ---- 数据根目录管理 ----
   async getDataRoots(): Promise<{ workspace: string; extra_roots: string[] }> {
     return json(await fetch('/api/dataroots'))

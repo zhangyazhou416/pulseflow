@@ -24,8 +24,6 @@ const creating = ref(false)
 const newName = ref('')
 const createError = ref('')
 
-const currentProject = computed(() => projects.value.find((p) => p.id === store.projectId))
-
 // ---- 数据根目录管理 ----
 const rootsShow = ref(false)
 const rootsList = ref<string[]>([])
@@ -156,17 +154,20 @@ const preview = ref<{ show: boolean; name: string; path: string; kind: string; c
 async function refreshProjects() {
   projects.value = await api.projects()
   if (!store.projectId && projects.value.length > 0) store.setProject(projects.value[0].id)
-  await refreshTree()
 }
 
 async function refreshTree() {
-  treeData.value = []
-  if (!store.projectId) return
+  // 文件区 = 所有 read_roots 的多根浏览（工作区 + 界面添加的数据根 + 继承根）
   try {
-    const root = await api.files(store.projectId, '.')
-    treeData.value = toTreeOptions(root.children)
+    const d = await api.getDataRoots()
+    treeData.value = d.roots.map((r) => ({
+      key: `root:${r}`,
+      label: r === d.workspace ? `工作区 · ${r}` : r,
+      isLeaf: false,
+      path: r,
+    }))
   } catch {
-    /* 项目刚被删除等场景：树留空即可，不让异常中断调用方 */
+    treeData.value = []
   }
 }
 
@@ -174,7 +175,6 @@ async function selectProject(id: string) {
   if (store.projectId === id) return
   store.setProject(id)
   selectedKeys.value = []
-  refreshTree()
   if (!store.streaming) await store.loadConversation(id)
 }
 
@@ -200,7 +200,7 @@ async function removeProject(p: Project) {
   refreshProcessed()
 }
 
-function toTreeOptions(children: { name: string; path: string; is_dir: boolean }[], src: 'proj' | 'proc' = 'proj'): TreeOption[] {
+function toTreeOptions(children: { name: string; path: string; is_dir: boolean }[], src: 'proc' | 'root' = 'proc'): TreeOption[] {
   return children.map((c) => ({
     key: `${src}:${c.path}`,
     label: c.name,
@@ -210,16 +210,38 @@ function toTreeOptions(children: { name: string; path: string; is_dir: boolean }
   }))
 }
 
+/** 解析 root: 前缀的 key —— "root:<绝对路径>" 是根节点，"root:<绝对路径>:<相对路径>" 是内容。 */
+function parseRootKey(key: string): { root: string; rel: string } | null {
+  if (!key.startsWith('root:')) return null
+  const rest = key.slice(5)
+  const i = rest.indexOf(':')
+  if (i < 0) return { root: rest, rel: '.' }
+  return { root: rest.slice(0, i), rel: rest.slice(i + 1) }
+}
+
 async function loadDir(node: TreeOption): Promise<void> {
   // key 前缀区分两棵树（naive-ui 不保证透传自定义字段，key 一定保留）
-  if (String(node.key).startsWith('proc:')) {
+  const key = String(node.key)
+  if (key.startsWith('proc:')) {
     const sub = await api.processedFiles(String(node.path))
     node.children = toTreeOptions(sub.children as never, 'proc')
     return
   }
-  if (!store.projectId || !node.path) return
-  const sub = await api.files(store.projectId, String(node.path))
-  node.children = toTreeOptions(sub.children as never)
+  const pr = parseRootKey(key)
+  if (pr) {
+    const sub = await api.rootsFiles(pr.root, pr.rel)
+    node.children = toRootOptions(pr.root, sub.children as never)
+  }
+}
+
+function toRootOptions(root: string, children: { name: string; path: string; is_dir: boolean }[]): TreeOption[] {
+  return children.map((c) => ({
+    key: `root:${root}:${c.path}`,
+    label: c.name,
+    isLeaf: !c.is_dir,
+    path: c.path,
+    is_dir: c.is_dir,
+  }))
 }
 
 const IMAGE = ['png', 'jpg', 'jpeg', 'svg', 'gif', 'webp']
@@ -240,22 +262,28 @@ async function onSelect(keys: (string | number)[], options: Array<TreeOption | n
   if (!keys.length) return
   const node = options.find(Boolean) ?? null
   if (!node || node.is_dir) return
+  const key = String(node.key)
   const path = String(node.path)
-  const src = String(node.key).startsWith('proc:') ? 'proc' : 'proj'
-  if (src === 'proj' && !store.projectId) return
   const ext = extOf(String(node.label))
   let kind = 'binary'
   if (IMAGE.includes(ext)) kind = 'image'
   else if (ext === 'pdf') kind = 'pdf'
   else if (MD.includes(ext)) kind = 'md'
   else if (CODE.includes(ext)) kind = 'code'
+  let url = ''
+  if (key.startsWith('proc:')) url = api.processedFileUrl(path)
+  else {
+    const pr = parseRootKey(key)
+    if (!pr) return
+    url = api.rootsFileUrl(pr.root, pr.rel)
+  }
   preview.value = {
     show: true,
     name: String(node.label),
     path,
     kind,
     content: '',
-    url: src === 'proc' ? api.processedFileUrl(path) : api.fileUrl(store.projectId, path),
+    url,
   }
   if (kind === 'md' || kind === 'code') {
     const resp = await fetch(preview.value.url)
@@ -293,6 +321,7 @@ onMounted(async () => {
   }
   await refreshProjects()
   if (store.projectId && !store.streaming) await store.loadConversation(store.projectId)
+  await refreshTree()
   await refreshProcessed()
 })
 </script>
@@ -355,7 +384,7 @@ onMounted(async () => {
       </div>
       <div class="tree-wrap">
         <NTree
-          v-if="store.projectId && treeData.length"
+          v-if="treeData.length"
           block-line
           :data="treeData"
           key-field="key"
@@ -365,12 +394,7 @@ onMounted(async () => {
           :on-load="loadDir"
           @update:selected-keys="onSelect"
         />
-        <div v-else-if="store.projectId" class="empty-hint">
-          项目目录是空的。把数据文件（<code>.dada / .fil / .ar / .fits</code> 等）放进
-          <code class="ws-file-path">{{ currentProject?.workspace ?? '项目目录' }}</code>
-          ，它们就会出现在这里，然后可以直接在对话里让模型处理。
-        </div>
-        <div v-else class="empty-hint">选择一个项目后，这里的文件可以直接让模型处理。</div>
+        <div v-else class="empty-hint">没有可浏览的数据根。点上方「数据目录」添加。</div>
       </div>
     </div>
 

@@ -80,6 +80,8 @@ def generate_effective_config() -> dict:
         if rp not in roots:
             roots.append(rp)
     data["read_roots"] = roots
+    global EFFECTIVE_CONFIG
+    EFFECTIVE_CONFIG = merged
     try:
         EFFECTIVE_CONFIG_PATH.write_text(tomli_w.dumps(merged), encoding="utf-8")
     except OSError:
