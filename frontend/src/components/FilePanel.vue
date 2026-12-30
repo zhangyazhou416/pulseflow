@@ -26,6 +26,47 @@ const createError = ref('')
 
 const currentProject = computed(() => projects.value.find((p) => p.id === store.projectId))
 
+// ---- 数据根目录管理 ----
+const rootsShow = ref(false)
+const rootsList = ref<string[]>([])
+const rootsWorkspace = ref('')
+const newRoot = ref('')
+const rootsError = ref('')
+
+async function openRoots() {
+  rootsError.value = ''
+  newRoot.value = ''
+  try {
+    const d = await api.getDataRoots()
+    rootsList.value = d.extra_roots
+    rootsWorkspace.value = d.workspace
+  } catch (err) {
+    rootsError.value = (err as Error).message
+  }
+  rootsShow.value = true
+}
+
+async function addRoot() {
+  rootsError.value = ''
+  if (!newRoot.value.trim()) return
+  try {
+    const d = await api.addDataRoot(newRoot.value.trim())
+    rootsList.value = d.extra_roots
+    newRoot.value = ''
+  } catch (err) {
+    rootsError.value = (err as Error).message
+  }
+}
+
+async function removeRoot(path: string) {
+  try {
+    const d = await api.removeDataRoot(path)
+    rootsList.value = d.extra_roots
+  } catch (err) {
+    rootsError.value = (err as Error).message
+  }
+}
+
 const treeData = ref<TreeOption[]>([])
 const selectedKeys = ref<string[]>([])
 
@@ -307,7 +348,10 @@ onMounted(async () => {
     <div class="files-section">
       <div class="sec-head">
         <span class="sec-title">文件</span>
-        <NButton size="tiny" quaternary @click="refreshTree">刷新</NButton>
+        <span class="roots-actions">
+          <NButton size="tiny" quaternary @click="openRoots">数据目录</NButton>
+          <NButton size="tiny" quaternary @click="refreshTree">刷新</NButton>
+        </span>
       </div>
       <div class="tree-wrap">
         <NTree
@@ -376,6 +420,30 @@ onMounted(async () => {
       </div>
     </NModal>
 
+    <NModal v-model:show="rootsShow" preset="card" title="数据根目录" style="width: 540px">
+      <div class="form">
+        <div class="form-tip">
+          psrmcp 只能读取这些目录里的数据。工作区目录内置必含；下面增删的是额外数据根，
+          保存后自动合并进配置并重启 psrmcp 子进程（进行中的任务会被取消）。
+        </div>
+        <div class="roots-list">
+          <div class="roots-row">
+            <code>{{ rootsWorkspace }}</code>
+            <span class="roots-tag">工作区 · 内置</span>
+          </div>
+          <div v-for="r in rootsList" :key="r" class="roots-row">
+            <code>{{ r }}</code>
+            <NButton size="tiny" quaternary @click="removeRoot(r)">移除</NButton>
+          </div>
+        </div>
+        <div class="roots-add">
+          <NInput v-model:value="newRoot" placeholder="/绝对路径/数据目录" size="small" @keydown.enter="addRoot" />
+          <NButton size="small" type="primary" :disabled="!newRoot.trim()" @click="addRoot">添加</NButton>
+        </div>
+        <div v-if="rootsError" class="error">{{ rootsError }}</div>
+      </div>
+    </NModal>
+
     <NDrawer v-model:show="preview.show" :width="560" placement="right">
       <NDrawerContent :title="preview.name" closable>
         <img v-if="preview.kind === 'image'" :src="preview.url" style="max-width: 100%" />
@@ -417,6 +485,44 @@ onMounted(async () => {
   font-size: 12px;
   font-weight: 600;
   opacity: 0.8;
+}
+
+.roots-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.roots-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.roots-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  background: rgba(128, 128, 128, 0.1);
+  border-radius: 6px;
+}
+
+.roots-row code {
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.roots-tag {
+  font-size: 11px;
+  opacity: 0.55;
+  white-space: nowrap;
+}
+
+.roots-add {
+  display: flex;
+  gap: 8px;
 }
 
 .ws-path {

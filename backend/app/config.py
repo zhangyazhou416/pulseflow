@@ -1,4 +1,5 @@
 """PulseFlow backend configuration - all from environment / backend/.env."""
+import json
 import os
 import shlex
 import tomllib
@@ -45,7 +46,40 @@ def _load_toml(path: Path) -> dict:
 
 def _build_effective_config() -> dict:
     base_path = os.getenv("PSRMCP_CONFIG", str(Path.home() / ".psrmcp.toml"))
-    merged = _deep_merge(_load_toml(Path(base_path)), _load_toml(OVERLAY_CONFIG_PATH))
+    return _deep_merge(_load_toml(Path(base_path)), _load_toml(OVERLAY_CONFIG_PATH))
+
+
+def load_extra_roots() -> list[str]:
+    """界面里增补的数据根目录（绝对路径），存 data/extra_roots.json。"""
+    try:
+        roots = json.loads(EXTRA_ROOTS_PATH.read_text(encoding="utf-8"))
+        return [str(r) for r in roots] if isinstance(roots, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def save_extra_roots(roots: list[str]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    EXTRA_ROOTS_PATH.write_text(json.dumps(roots, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def generate_effective_config() -> dict:
+    """系统配置 + 覆盖层 + UI 增补数据根 -> data/psrmcp-effective.toml。
+
+    read_roots 语义：覆盖层/基底的列表为骨架，再确保 workspace 与增补根
+    都在列（去重保序）。改完调用方需重启子进程才能生效。
+    """
+    merged = _deep_merge(_load_toml(Path(os.getenv("PSRMCP_CONFIG", str(Path.home() / ".psrmcp.toml")))),
+                         _load_toml(OVERLAY_CONFIG_PATH))
+    ws_raw = merged.get("server", {}).get("workspace") or str(BACKEND_DIR / "data" / "workspace")
+    ws = str(Path(ws_raw).expanduser().resolve())
+    data = merged.setdefault("data", {})
+    roots = [str(r) for r in data.get("read_roots", [])]
+    for r in [ws, *load_extra_roots()]:
+        rp = str(Path(r).expanduser().resolve())
+        if rp not in roots:
+            roots.append(rp)
+    data["read_roots"] = roots
     try:
         EFFECTIVE_CONFIG_PATH.write_text(tomli_w.dumps(merged), encoding="utf-8")
     except OSError:
@@ -53,7 +87,8 @@ def _build_effective_config() -> dict:
     return merged
 
 
-EFFECTIVE_CONFIG = _build_effective_config()
+EXTRA_ROOTS_PATH = DATA_DIR / "extra_roots.json"
+EFFECTIVE_CONFIG = generate_effective_config()
 
 
 def detect_workspace() -> Path:

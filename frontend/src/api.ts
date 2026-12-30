@@ -63,6 +63,23 @@ export const api = {
   processedFileUrl(path: string): string {
     return `/api/processed/file?path=${encodeURIComponent(path)}`
   },
+
+  // ---- 数据根目录管理 ----
+  async getDataRoots(): Promise<{ workspace: string; extra_roots: string[] }> {
+    return json(await fetch('/api/dataroots'))
+  },
+  async addDataRoot(path: string): Promise<{ workspace: string; extra_roots: string[] }> {
+    return json(
+      await fetch('/api/dataroots', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path }),
+      }),
+    )
+  },
+  async removeDataRoot(path: string): Promise<{ workspace: string; extra_roots: string[] }> {
+    return json(await fetch(`/api/dataroots?path=${encodeURIComponent(path)}`, { method: 'DELETE' }))
+  },
 }
 
 export interface ChatRequestBody {

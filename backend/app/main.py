@@ -4,6 +4,7 @@ import json
 import logging
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from . import conversations, projects
+from . import config
 from .agent import run_turn
 from .config import settings
 from .mcp import bridge
@@ -133,6 +135,41 @@ async def project_file(project_id: str, path: str):
     if not target.is_file():
         raise HTTPException(404, "文件不存在")
     return FileResponse(target)
+
+
+# ---- data roots management (UI-managed psrmcp read_roots) ----
+
+
+class DataRootBody(BaseModel):
+    path: str
+
+
+@app.get("/api/dataroots")
+async def get_dataroots():
+    return {"workspace": str(settings.workspace), "extra_roots": config.load_extra_roots()}
+
+
+@app.post("/api/dataroots")
+async def add_dataroot(body: DataRootBody):
+    p = Path(body.path).expanduser().resolve()
+    if not p.is_dir():
+        raise HTTPException(400, f"目录不存在或不是目录: {p}")
+    roots = config.load_extra_roots()
+    if str(p) != str(settings.workspace) and str(p) not in roots:
+        roots.append(str(p))
+        config.save_extra_roots(roots)
+        config.generate_effective_config()
+        await bridge.stop()  # 子进程惰性重建，重启后拿到新 read_roots
+    return {"workspace": str(settings.workspace), "extra_roots": roots}
+
+
+@app.delete("/api/dataroots")
+async def remove_dataroot(path: str = Query(...)):
+    roots = [r for r in config.load_extra_roots() if r != path]
+    config.save_extra_roots(roots)
+    config.generate_effective_config()
+    await bridge.stop()
+    return {"workspace": str(settings.workspace), "extra_roots": roots}
 
 
 # ---- processed artifacts (workspace-level psrmcp output, not project-scoped) ----
