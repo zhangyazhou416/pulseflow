@@ -4,6 +4,7 @@ import { Handle, Position, VueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
 import { NDrawer, NDrawerContent, NTag } from 'naive-ui'
+import MarkdownIt from 'markdown-it'
 import { useSessionStore } from '../stores/session'
 import { dark } from '../theme'
 import type { Node } from '@vue-flow/core'
@@ -13,13 +14,18 @@ import '@vue-flow/core/dist/theme-default.css'
 import '@vue-flow/controls/dist/style.css'
 
 const store = useSessionStore()
+const md = new MarkdownIt({ breaks: true, linkify: true })
+const renderMd = (s: string) => md.render(s)
+
+// Strip common markdown markers for one-line previews (node detail text).
+const stripMd = (s: string) => s.replace(/\*\*|__|`|^#+\s*/gm, '')
 
 const nodes = computed<Node[]>(() =>
   store.flowNodes.map((n, i) => ({
     id: n.id,
     type: 'psr',
     position: { x: 30 + (i % 2) * 26, y: 24 + i * 96 },
-    data: { label: n.label, status: n.status, detail: n.detail, progress: n.progress, phase: n.phase },
+    data: { label: n.label, status: n.status, detail: stripMd(n.detail), progress: n.progress, phase: n.phase },
   })),
 )
 
@@ -129,7 +135,7 @@ const reproBlocks = computed<string[]>(() => {
           </div>
           <div class="detail-row" v-if="selected.detail">
             <span class="detail-label">概要</span>
-            <span class="detail-value">{{ selected.detail }}</span>
+            <span class="detail-value">{{ stripMd(selected.detail) }}</span>
           </div>
           <div class="detail-block">
             <div class="detail-label">工具调用参数</div>
@@ -141,7 +147,7 @@ const reproBlocks = computed<string[]>(() => {
           </div>
           <div class="detail-block" v-if="sourceItem?.summary">
             <div class="detail-label">工具输出</div>
-            <pre class="code out">{{ sourceItem.summary }}</pre>
+            <div class="md detail-md" v-html="renderMd(sourceItem.summary)" />
           </div>
         </div>
       </NDrawerContent>
@@ -323,9 +329,13 @@ const reproBlocks = computed<string[]>(() => {
   margin: 0;
 }
 
-.code.out {
-  max-height: 320px;
+.detail-md {
+  max-height: 420px;
   overflow-y: auto;
+  font-size: 12.5px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(128, 128, 128, 0.08);
 }
 
 .node-bar {
