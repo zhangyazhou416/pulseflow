@@ -70,7 +70,16 @@ stop() {
   kill_pattern 'uvicorn app.main:app'
   kill_pattern 'node .*vite'
   kill_pattern 'npm run dev'
-  echo "已停止（backend + frontend）"
+  # 击杀 pulseflow 自己拉起的 psrmcp 子进程（按 PSRMCP_CONFIG 环境变量识别，
+  # 不会误伤你在别处——比如 Claude Code 里——自己启动的 psrmcp）
+  local effective="$ROOT/backend/data/psrmcp-effective.toml"
+  for pid in $(pgrep -f 'run psrmcp' 2>/dev/null); do
+    if tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -q "^PSRMCP_CONFIG=$effective\$"; then
+      kill "$pid" 2>/dev/null
+    fi
+  done
+  sleep 1
+  echo "已停止（backend + frontend + 本项目 psrmcp 子进程）"
 }
 
 case "${1:-start}" in
