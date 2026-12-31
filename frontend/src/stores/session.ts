@@ -41,6 +41,13 @@ function parseWorkflowSteps(summary: string): WfStep[] {
   return steps
 }
 
+// Re-anchor the ETA samples on every progress update; the display helper
+// computes the remaining time from the recent rate (eta.p0 -> progress over
+// eta.t0 -> now).
+function updateEta(item: ToolItem, progress: number) {
+  item.eta = { t0: Date.now(), p0: progress }
+}
+
 export const useSessionStore = defineStore('session', {
   state: () => ({
     sessionId: crypto.randomUUID(),
@@ -219,6 +226,28 @@ export const useSessionStore = defineStore('session', {
           break
         }
         case 'tool_start': {
+          // Repeated job_get polls for the same job update one card/node
+          // instead of spamming a new pair every ~30s.
+          if (ev.name === 'job_get') {
+            const jobId = (ev.arguments ?? {}).job_id
+            const existing = this.turns
+              .flatMap((t) => t.items)
+              .filter((i): i is ToolItem => i.kind === 'tool' && i.name === 'job_get')
+              .find((i) => (i.arguments as Record<string, unknown>).job_id === jobId)
+            const node = this.flowNodes.find(
+              (n) => n.tool === 'job_get' && n.refId === existing?.id,
+            )
+            if (existing) {
+              existing.status = 'running'
+              existing.id = ev.id ?? existing.id
+              if (node) node.refId = existing.id
+              return
+            }
+            if (node) {
+              node.refId = ev.id ?? crypto.randomUUID()
+              return
+            }
+          }
           const item: ToolItem = {
             kind: 'tool',
             id: ev.id ?? crypto.randomUUID(),
@@ -226,6 +255,7 @@ export const useSessionStore = defineStore('session', {
             arguments: ev.arguments ?? {},
             status: 'running',
             summary: '',
+            startedAt: Date.now(),
           }
           turn.items.push(item)
           this.addFlowNode(item.id, item.name, shortArgs(item.arguments))
@@ -234,8 +264,41 @@ export const useSessionStore = defineStore('session', {
         case 'tool_end': {
           const item = turn.items.find((i) => i.kind === 'tool' && i.id === ev.id)
           if (item && item.kind === 'tool') {
-            item.status = ev.ok ? 'ok' : 'error'
-            item.summary = ev.summary ?? ''
+            const summary = ev.summary ?? ''
+            // A job_get poll while its job is still running is NOT terminal:
+            // keep the card running and surface live progress instead.
+            if (item.name === 'job_get') {
+              const busy = ('"status": "working"' in summary
+                || '"status": "pending"' in summary
+                || '"finished_at": null' in summary)
+              item.summary = summary
+              if (busy) {
+                const pm = summary.match(/"progress":\s*([\d.]+)/)
+                const ph = summary.match(/"phase":\s*"([^"]*)"/)
+                if (pm) {
+                  item.progress = Number(pm[1])
+                  updateEta(item, item.progress)
+                }
+                if (ph) item.phase = ph[1]
+                const node = this.flowNodes.find((n) => n.refId === item.id)
+                if (node) {
+                  node.progress = item.progress
+                  node.phase = item.phase
+                }
+                break
+              }
+              item.status = ev.ok ? 'ok' : 'error'
+              item.progress = undefined
+              item.phase = undefined
+              const node = this.flowNodes.find((n) => n.refId === item.id)
+              if (node) {
+                node.progress = undefined
+                node.phase = undefined
+              }
+            } else {
+              item.status = ev.ok ? 'ok' : 'error'
+              item.summary = summary
+            }
             // Terminal summaries of workflow_run / job_get carry per-step status:
             // parse them and expand the flow graph into a step chain.
             if (item.name === 'workflow_run' || item.name === 'job_get') {
@@ -251,6 +314,25 @@ export const useSessionStore = defineStore('session', {
           if (node) {
             node.status = ev.ok ? 'ok' : 'error'
             node.detail = (ev.summary ?? '').slice(0, 80)
+          }
+          break
+        }
+        case 'progress': {
+          // Live job progress from /api/plan/execute polling.
+          const item = turn.items.find((i) => i.kind === 'tool' && i.id === ev.id)
+          if (item && item.kind === 'tool') {
+            if (ev.progress != null) {
+              item.progress = ev.progress
+              updateEta(item, ev.progress)
+            }
+            if (ev.phase) item.phase = ev.phase
+            if (ev.elapsed_s != null) item.elapsed_s = ev.elapsed_s
+            if (ev.eta_s != null) item.eta_s = ev.eta_s
+            const node = this.flowNodes.find((n) => n.id === ev.id)
+            if (node) {
+              node.progress = ev.progress ?? undefined
+              node.phase = ev.phase
+            }
           }
           break
         }

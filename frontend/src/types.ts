@@ -45,6 +45,18 @@ export interface ToolItem {
   planSteps?: PlanStep[]
   /** workflow_run cards only: per-step status parsed from the result summary */
   wfSteps?: WfStep[]
+  /** live progress (0-1) streamed from job_get polling */
+  progress?: number
+  /** current phase reported by psrmcp, e.g. "step 1/1: dedisperse - dedispersing" */
+  phase?: string
+  /** samples used to estimate the remaining time */
+  eta?: { t0: number; p0: number }
+  /** wall-clock start of the call, for the elapsed timer */
+  startedAt?: number
+  /** seconds elapsed on the psrmcp side (from job_get structuredContent) */
+  elapsed_s?: number
+  /** psrmcp-estimated seconds remaining */
+  eta_s?: number
 }
 
 export interface PlanStep {
@@ -61,7 +73,7 @@ export interface Turn {
 }
 
 export interface ChatEvent {
-  type: 'message_delta' | 'tool_start' | 'tool_end' | 'plan' | 'done' | 'error'
+  type: 'message_delta' | 'tool_start' | 'tool_end' | 'progress' | 'plan' | 'done' | 'error'
   text?: string
   id?: string
   name?: string
@@ -70,6 +82,10 @@ export interface ChatEvent {
   summary?: string
   message?: string
   steps?: PlanStep[]
+  progress?: number
+  phase?: string
+  elapsed_s?: number
+  eta_s?: number
 }
 
 export interface FlowNode {
@@ -80,6 +96,9 @@ export interface FlowNode {
   detail: string
   /** ToolItem id this node was built from (step nodes point at their workflow card) */
   refId: string
+  /** live progress for long-running jobs */
+  progress?: number
+  phase?: string
 }
 
 export interface FlowEdge {

@@ -17,7 +17,7 @@ from . import conversations, projects
 from . import config
 from .agent import run_turn
 from .config import settings
-from .mcp import bridge, tool_result_text
+from .mcp import bridge, tool_result_structured, tool_result_text
 
 logging.basicConfig(level=logging.INFO)
 
@@ -394,7 +394,10 @@ async def plan_execute(body: PlanExecuteBody):
             open_id = call_id
             emit({"type": "tool_start", "id": call_id, "name": "workflow_run",
                   "arguments": {"steps": body.steps}})
-            res = await bridge.call_tool(key, "workflow_run", {"steps": body.steps})
+            # async: psrmcp queues the job and returns immediately, so the
+            # polling loop below can stream live progress to the UI
+            res = await bridge.call_tool(
+                key, "workflow_run", {"steps": body.steps, "execution_mode": "async"})
             text = tool_result_text(res)
             ok = not bool(getattr(res, "isError", False))
             emit({"type": "tool_end", "id": call_id, "ok": ok, "summary": text[:2000]})
@@ -405,17 +408,25 @@ async def plan_execute(body: PlanExecuteBody):
                     poll_id = call_id + "_p"
                     open_id = poll_id
                     emit({"type": "tool_start", "id": poll_id, "name": "job_get",
-                          "arguments": {"job_id": m.group(1), "wait_s": 30}})
+                          "arguments": {"job_id": m.group(1), "wait_s": 10}})
                     summary = ""
                     poll_ok = True
-                    for _ in range(240):  # 240 x wait_s(30s) ~= 2h cap
+                    for _ in range(720):  # 720 x wait_s(10s) ~= 2h cap
                         res2 = await bridge.call_tool(
-                            key, "job_get", {"job_id": m.group(1), "wait_s": 30})
+                            key, "job_get", {"job_id": m.group(1), "wait_s": 10})
                         summary = tool_result_text(res2)
                         poll_ok = not bool(getattr(res2, "isError", False))
-                        busy = ('"status": "working"' in summary
-                                or '"status": "pending"' in summary
-                                or '"finished_at": null' in summary)
+                        # psrmcp exposes the full job state via structuredContent
+                        sc = tool_result_structured(res2)
+                        job = sc.get("job") or {}
+                        status = str(job.get("status", ""))
+                        busy = status in ("queued", "working")
+                        # Stream live progress so the UI can show a bar and an ETA
+                        emit({"type": "progress", "id": poll_id,
+                              "progress": job.get("progress"),
+                              "phase": str(job.get("phase", "")),
+                              "elapsed_s": sc.get("elapsed_s"),
+                              "eta_s": sc.get("eta_s")})
                         if not busy:
                             break
                     emit({"type": "tool_end", "id": poll_id, "ok": poll_ok,

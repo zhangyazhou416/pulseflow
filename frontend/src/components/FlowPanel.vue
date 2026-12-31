@@ -19,7 +19,7 @@ const nodes = computed<Node[]>(() =>
     id: n.id,
     type: 'psr',
     position: { x: 30 + (i % 2) * 26, y: 24 + i * 96 },
-    data: { label: n.label, status: n.status, detail: n.detail },
+    data: { label: n.label, status: n.status, detail: n.detail, progress: n.progress, phase: n.phase },
   })),
 )
 
@@ -104,6 +104,10 @@ const reproBlocks = computed<string[]>(() => {
               <code>{{ data.label }}</code>
             </div>
             <div class="psr-node-detail">{{ data.detail }}</div>
+            <div v-if="data.progress != null" class="node-bar">
+              <div class="node-bar-fill" :style="{ width: data.progress * 100 + '%' }" />
+            </div>
+            <div v-if="data.phase" class="node-phase">{{ data.phase }}</div>
             <Handle type="source" :position="Position.Bottom" />
           </div>
         </template>
@@ -322,6 +326,30 @@ const reproBlocks = computed<string[]>(() => {
 .code.out {
   max-height: 320px;
   overflow-y: auto;
+}
+
+.node-bar {
+  margin-top: 6px;
+  height: 5px;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.2);
+  overflow: hidden;
+}
+
+.node-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: #7aa2ff;
+  transition: width 1s ease;
+}
+
+.node-phase {
+  margin-top: 5px;
+  font-size: 10px;
+  opacity: 0.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* vue-flow's built-in Controls / edges are hardcoded light — invert for the dark theme */

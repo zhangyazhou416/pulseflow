@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import MarkdownIt from 'markdown-it'
 import { NButton, NDrawer, NDrawerContent, NInput, NTag } from 'naive-ui'
 import { api } from '../api'
@@ -146,6 +146,43 @@ function hideImg(e: Event) {
   ;(e.target as HTMLImageElement).style.display = 'none'
 }
 
+// Ticking clock so elapsed/ETA text on running cards updates every second.
+const now = ref(Date.now())
+let ticker: ReturnType<typeof setInterval> | null = null
+onMounted(() => {
+  ticker = setInterval(() => {
+    now.value = Date.now()
+  }, 1000)
+})
+onUnmounted(() => {
+  if (ticker) clearInterval(ticker)
+})
+
+function fmtDur(ms: number): string {
+  const sec = Math.max(0, Math.round(ms / 1000))
+  const m = Math.floor(sec / 60)
+  const r = sec % 60
+  return m > 0 ? `${m}m${String(r).padStart(2, '0')}s` : `${r}s`
+}
+
+// Live status line for a running tool card: percent, elapsed, ETA, phase.
+function progressInfo(item: ToolItem): { pct: number | null; text: string } | null {
+  if (item.status !== 'running') return null
+  now.value // touch for reactivity
+  const bits: string[] = []
+  if (item.startedAt) bits.push(`\u23f1 ${fmtDur(now.value - item.startedAt)}`)
+  let pct: number | null = null
+  if (item.progress != null) {
+    pct = Math.round(item.progress * 100)
+    bits.unshift(`${pct}%`)
+    // psrmcp estimates the ETA from its own progress samples when it can
+    if (item.eta_s != null) bits.push(`ETA ${fmtDur(item.eta_s * 1000)}`)
+  }
+  if (item.phase) bits.push(item.phase)
+  if (!bits.length) return null
+  return { pct, text: bits.join(' \u00b7 ') }
+}
+
 // Click-to-enlarge for inline plot images.
 const imgPreview = ref<{ show: boolean; url: string }>({ show: false, url: '' })
 const openImg = (url: string) => {
@@ -244,6 +281,12 @@ const argPreview = (item: ToolItem): string => {
                   @click="openImg(u)"
                   @error="hideImg"
                 />
+              </div>
+              <div v-if="progressInfo(item)" class="wf-live">
+                <div v-if="progressInfo(item)!.pct !== null" class="wf-bar">
+                  <div class="wf-bar-fill" :style="{ width: progressInfo(item)!.pct + '%' }" />
+                </div>
+                <div class="wf-meta">{{ progressInfo(item)!.text }}</div>
               </div>
               <details v-if="item.summary" class="tool-detail">
                 <summary>工具输出</summary>
@@ -486,6 +529,31 @@ const argPreview = (item: ToolItem): string => {
   max-height: 260px;
   border-radius: 8px;
   cursor: zoom-in;
+}
+
+.wf-live {
+  margin-top: 8px;
+}
+
+.wf-bar {
+  height: 6px;
+  border-radius: 4px;
+  background: rgba(128, 128, 128, 0.18);
+  overflow: hidden;
+}
+
+.wf-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: #7aa2ff;
+  transition: width 1s ease;
+}
+
+.wf-meta {
+  margin-top: 5px;
+  font-size: 11px;
+  opacity: 0.65;
+  font-variant-numeric: tabular-nums;
 }
 
 .tool-detail {

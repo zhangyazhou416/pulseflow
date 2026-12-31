@@ -101,6 +101,12 @@ class McpBridge:
 bridge = McpBridge()
 
 
+def tool_result_structured(result: Any) -> dict:
+    """Machine-readable half of a tool response (MCP structuredContent)."""
+    sc = getattr(result, "structured_content", None)
+    return sc if isinstance(sc, dict) else {}
+
+
 def tool_result_text(result: Any) -> str:
     """Flatten an MCP CallToolResult into plain text for the LLM and the UI."""
     parts: list[str] = []
