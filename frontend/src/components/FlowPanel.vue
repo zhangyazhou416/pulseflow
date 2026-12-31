@@ -176,10 +176,21 @@ const reproBlocks = computed<string[]>(() => {
   min-width: 150px;
   max-width: 240px;
   border: 1px solid rgba(128, 128, 128, 0.45);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 8px 12px;
-  background: rgba(128, 128, 128, 0.12);
+  background: rgba(128, 128, 128, 0.1);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
   font-size: 12px;
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+}
+
+.is-dark .psr-node {
+  background: rgba(24, 24, 28, 0.72);
+}
+
+.psr-node:hover {
+  border-color: #7aa2ff;
+  box-shadow: 0 4px 14px rgba(122, 162, 255, 0.2);
 }
 
 .psr-node.is-ok {
@@ -203,6 +214,14 @@ const reproBlocks = computed<string[]>(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.is-dark .psr-node-title code {
+  color: #93b3ff;
+}
+
+.is-light .psr-node-title code {
+  color: #3b6fd4;
 }
 
 .psr-node-detail {

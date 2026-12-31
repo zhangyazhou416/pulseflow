@@ -1,12 +1,27 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { NConfigProvider, NGlobalStyle, darkTheme, dateZhCN, zhCN } from 'naive-ui'
+import type { GlobalThemeOverrides } from 'naive-ui'
 import ChatPanel from './components/ChatPanel.vue'
 import FilePanel from './components/FilePanel.vue'
 import FlowPanel from './components/FlowPanel.vue'
 import { dark, toggleTheme } from './theme'
 
 const theme = computed(() => (dark.value ? darkTheme : null))
+
+// Brand accent shared by naive-ui widgets and the custom panels.
+const overrides = computed<GlobalThemeOverrides>(() => ({
+  common: {
+    primaryColor: '#7aa2ff',
+    primaryColorHover: '#93b3ff',
+    primaryColorPressed: '#5f8df2',
+    primaryColorSuppl: '#7aa2ff',
+    borderRadius: '8px',
+    successColor: '#63e2b7',
+    warningColor: '#fbbf24',
+    errorColor: '#f472b6',
+  },
+}))
 
 // Panel width drag: persisted to localStorage, double-click resets. invert = dragging left widens (right panel).
 const resizing = ref(0)
@@ -52,7 +67,13 @@ const flowRz = useResizer('pf-flow-width', 380, 280, 0.6, true)
 </script>
 
 <template>
-  <NConfigProvider :theme="theme" :locale="zhCN" :date-locale="dateZhCN" style="height: 100%">
+  <NConfigProvider
+    :theme="theme"
+    :theme-overrides="overrides"
+    :locale="zhCN"
+    :date-locale="dateZhCN"
+    style="height: 100%"
+  >
     <!-- 把主题同步到 body 背景/文字色：没有它页面永远是白底，深色组件全隐形 -->
     <NGlobalStyle />
     <div class="app">
@@ -105,27 +126,43 @@ const flowRz = useResizer('pf-flow-width', 380, 280, 0.6, true)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 16px;
-  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+  padding: 12px 18px;
+  border-bottom: 1px solid rgba(122, 162, 255, 0.18);
+  background: rgba(122, 162, 255, 0.05);
 }
 
 .brand {
-  font-size: 16px;
+  font-size: 17px;
+  display: flex;
+  align-items: baseline;
+}
+
+.brand strong {
+  letter-spacing: 0.4px;
+  color: #93b3ff;
 }
 
 .sub {
-  margin-left: 10px;
+  margin-left: 12px;
   font-size: 12px;
-  opacity: 0.6;
+  opacity: 0.55;
+  letter-spacing: 0.3px;
 }
 
 .ghost {
-  border: 1px solid rgba(128, 128, 128, 0.4);
-  background: transparent;
-  border-radius: 6px;
-  padding: 4px 10px;
+  border: 1px solid rgba(122, 162, 255, 0.35);
+  color: inherit;
+  background: rgba(122, 162, 255, 0.08);
+  border-radius: 8px;
+  padding: 5px 12px;
   cursor: pointer;
   font-size: 12px;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.ghost:hover {
+  background: rgba(122, 162, 255, 0.18);
+  border-color: rgba(122, 162, 255, 0.6);
 }
 
 .panels {

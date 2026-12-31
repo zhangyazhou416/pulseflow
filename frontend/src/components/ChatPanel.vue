@@ -349,13 +349,18 @@ const argPreview = (item: ToolItem): string => {
 }
 
 .bubble.user {
-  background: rgba(64, 128, 255, 0.18);
+  background: rgba(122, 162, 255, 0.22);
+  border: 1px solid rgba(122, 162, 255, 0.28);
+  border-radius: 14px 14px 4px 14px;
 }
 
 .bubble.assistant {
-  background: rgba(128, 128, 128, 0.12);
+  background: rgba(128, 128, 128, 0.1);
+  border: 1px solid rgba(128, 128, 128, 0.16);
+  border-radius: 14px 14px 14px 4px;
   max-width: 92%;
-  white-space: normal; /* 内容是渲染后的 HTML，pre-wrap 会叠加双倍空行 */
+  white-space: normal; /* rendered HTML; pre-wrap would double blank lines */
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
 .md {
@@ -363,13 +368,18 @@ const argPreview = (item: ToolItem): string => {
 }
 
 .tool-card {
-  border: 1px solid rgba(128, 128, 128, 0.3);
-  border-radius: 10px;
-  padding: 8px 12px;
+  border: 1px solid rgba(128, 128, 128, 0.24);
+  border-radius: 12px;
+  padding: 10px 14px;
   margin: 4px 0;
   background: rgba(128, 128, 128, 0.06);
   max-width: 92%;
   font-size: 13px;
+  transition: border-color 0.2s;
+}
+
+.tool-card:hover {
+  border-color: rgba(122, 162, 255, 0.4);
 }
 
 .tool-card.is-error {
@@ -399,6 +409,7 @@ const argPreview = (item: ToolItem): string => {
 
 .tool-name {
   font-size: 12px;
+  color: #93b3ff;
 }
 
 .tool-args {

@@ -658,9 +658,11 @@ onMounted(async () => {
 }
 
 .sec-title {
-  font-size: 12px;
-  font-weight: 600;
-  opacity: 0.8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  opacity: 0.65;
 }
 
 .roots-actions {
@@ -732,8 +734,8 @@ onMounted(async () => {
 }
 
 .proj-row.active {
-  background: rgba(64, 128, 255, 0.14);
-  border-left-color: #4098fc;
+  background: rgba(122, 162, 255, 0.14);
+  border-left-color: #7aa2ff;
 }
 
 .proj-row .proj-del {
