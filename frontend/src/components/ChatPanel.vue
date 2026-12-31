@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import MarkdownIt from 'markdown-it'
-import { NButton, NInput, NTag } from 'naive-ui'
+import { NButton, NDrawer, NDrawerContent, NInput, NTag } from 'naive-ui'
 import { api } from '../api'
 import { useSessionStore } from '../stores/session'
 import type { PlanStep, ToolItem } from '../types'
@@ -146,6 +146,12 @@ function hideImg(e: Event) {
   ;(e.target as HTMLImageElement).style.display = 'none'
 }
 
+// Click-to-enlarge for inline plot images.
+const imgPreview = ref<{ show: boolean; url: string }>({ show: false, url: '' })
+const openImg = (url: string) => {
+  imgPreview.value = { show: true, url }
+}
+
 // ---- Inline plan card editing ----
 const editingId = ref<string | null>(null)
 const editingText = ref('')
@@ -229,7 +235,15 @@ const argPreview = (item: ToolItem): string => {
                 <span v-for="(c, i) in catalogChips(item)" :key="i" class="chip"><b>{{ c.k }}</b>{{ c.v }}</span>
               </div>
               <div v-if="plotUrls(item).length" class="plots">
-                <img v-for="(u, i) in plotUrls(item)" :key="i" :src="u" @error="hideImg" />
+                <img
+                  v-for="(u, i) in plotUrls(item)"
+                  :key="i"
+                  :src="u"
+                  class="plot-img"
+                  title="点击放大"
+                  @click="openImg(u)"
+                  @error="hideImg"
+                />
               </div>
               <details v-if="item.summary" class="tool-detail">
                 <summary>工具输出</summary>
@@ -264,6 +278,12 @@ const argPreview = (item: ToolItem): string => {
         </div>
       </template>
     </div>
+
+    <NDrawer v-model:show="imgPreview.show" :width="720" placement="right">
+      <NDrawerContent title="图像预览" closable>
+        <img :src="imgPreview.url" style="max-width: 100%" />
+      </NDrawerContent>
+    </NDrawer>
 
     <div class="composer">
       <textarea
@@ -454,6 +474,7 @@ const argPreview = (item: ToolItem): string => {
   max-width: 100%;
   max-height: 260px;
   border-radius: 8px;
+  cursor: zoom-in;
 }
 
 .tool-detail {
