@@ -279,14 +279,80 @@ watch(
   },
 )
 
-const preview = ref<{ show: boolean; name: string; path: string; kind: string; content: string; url: string }>({
+const preview = ref<{
+  show: boolean
+  name: string
+  path: string
+  kind: string
+  content: string
+  url: string
+  /** which tree the file came from: processed / project / read_root */
+  src: 'proc' | 'proj' | 'root'
+  /** absolute root (only for src === 'root') */
+  root: string
+}>({
   show: false,
   name: '',
   path: '',
   kind: '',
   content: '',
   url: '',
+  src: 'proc',
+  root: '',
 })
+
+// ---- preview edit / download ----
+const editing = ref(false)
+const editText = ref('')
+const editError = ref('')
+const saving = ref(false)
+
+const isTextPreview = computed(() => preview.value.kind === 'md' || preview.value.kind === 'code')
+
+// External read roots are read-only: only files inside the workspace are editable.
+const canEditPreview = computed(() => {
+  if (!isTextPreview.value) return false
+  if (preview.value.src !== 'root') return true
+  const ws = store.workspace
+  return !!ws && (preview.value.root === ws || preview.value.root.startsWith(ws + '/'))
+})
+
+function startEdit() {
+  editText.value = preview.value.content
+  editError.value = ''
+  editing.value = true
+}
+
+function cancelEdit() {
+  editing.value = false
+  editError.value = ''
+}
+
+async function saveEdit() {
+  editError.value = ''
+  saving.value = true
+  try {
+    const p = preview.value
+    if (p.src === 'proc') await api.saveProcessedFile(p.path, editText.value)
+    else if (p.src === 'proj') await api.saveProjectFile(store.projectId, p.path, editText.value)
+    else await api.saveRootFile(p.root, p.path, editText.value)
+    p.content = editText.value
+    editing.value = false
+  } catch (err) {
+    editError.value = (err as Error).message
+  } finally {
+    saving.value = false
+  }
+}
+
+function downloadPreview() {
+  const a = document.createElement('a')
+  a.href = preview.value.url
+  a.download = preview.value.name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
 
 async function refreshProjects() {
   projects.value = await api.projects()
@@ -428,12 +494,18 @@ async function onSelect(keys: (string | number)[], options: Array<TreeOption | n
   else if (MD.includes(ext)) kind = 'md'
   else if (CODE.includes(ext)) kind = 'code'
   let url = ''
+  let src: 'proc' | 'proj' | 'root' = 'proc'
+  let root = ''
   if (key.startsWith('proc:')) url = api.processedFileUrl(path)
   else {
     const pr = parseRootKey(key)
     if (!pr) return
     url = api.rootsFileUrl(pr.root, pr.rel)
+    src = 'root'
+    root = pr.root
   }
+  editing.value = false
+  editError.value = ''
   preview.value = {
     show: true,
     name: String(node.label),
@@ -441,6 +513,8 @@ async function onSelect(keys: (string | number)[], options: Array<TreeOption | n
     kind,
     content: '',
     url,
+    src,
+    root,
   }
   if (kind === 'md' || kind === 'code') {
     const resp = await fetch(preview.value.url)
@@ -667,17 +741,49 @@ onMounted(async () => {
       </div>
     </NModal>
 
-    <NDrawer v-model:show="preview.show" :width="560" placement="right">
-      <NDrawerContent :title="preview.name" closable>
-        <img v-if="preview.kind === 'image'" :src="preview.url" style="max-width: 100%" />
-        <iframe
-          v-else-if="preview.kind === 'pdf'"
-          :src="preview.url"
-          style="width: 100%; height: 80vh; border: 0"
-        />
-        <div v-else-if="preview.kind === 'md'" class="md" v-html="md.render(preview.content)" />
-        <pre v-else-if="preview.kind === 'code'" class="codeview">{{ preview.content }}</pre>
-        <div v-else class="empty-hint">二进制格式（.ar / .fits 等）暂不支持在线预览，可以在对话里让 psrmcp 工具查看。</div>
+    <NDrawer v-model:show="preview.show" :width="620" placement="right">
+      <NDrawerContent closable>
+        <template #header>
+          <div class="pv-head">
+            <span class="pv-title">{{ preview.name }}</span>
+            <span class="pv-actions">
+              <NButton
+                v-if="!editing && canEditPreview"
+                size="tiny"
+                secondary
+                @click="startEdit"
+              >编辑</NButton>
+              <NButton size="tiny" secondary @click="downloadPreview">下载</NButton>
+            </span>
+          </div>
+        </template>
+        <template v-if="editing">
+          <NInput
+            v-model:value="editText"
+            type="textarea"
+            :autosize="{ minRows: 18, maxRows: 30 }"
+            class="pv-editor"
+          />
+          <div v-if="editError" class="error">{{ editError }}</div>
+        </template>
+        <template v-else>
+          <img v-if="preview.kind === 'image'" :src="preview.url" style="max-width: 100%" />
+          <iframe
+            v-else-if="preview.kind === 'pdf'"
+            :src="preview.url"
+            style="width: 100%; height: 80vh; border: 0"
+          />
+          <div v-else-if="preview.kind === 'md'" class="md" v-html="md.render(preview.content)" />
+          <pre v-else-if="preview.kind === 'code'" class="codeview">{{ preview.content }}</pre>
+          <div v-else class="empty-hint">二进制格式（.ar / .fits 等）暂不支持在线预览，可以在对话里让 psrmcp 工具查看。</div>
+        </template>
+        <template #footer v-if="editing">
+          <div class="pv-edit-actions">
+            <span class="pv-edit-tip">保存后写回磁盘，预览将立即更新。</span>
+            <NButton size="small" :disabled="saving" @click="cancelEdit">取消</NButton>
+            <NButton size="small" type="primary" :loading="saving" @click="saveEdit">保存</NButton>
+          </div>
+        </template>
       </NDrawerContent>
     </NDrawer>
   </div>
@@ -906,6 +1012,48 @@ onMounted(async () => {
 .error {
   color: #e88080;
   font-size: 12px;
+}
+
+.pv-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-right: 28px; /* leave room for the absolute close button */
+  min-width: 0;
+}
+
+.pv-title {
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pv-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pv-editor :deep(textarea) {
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.pv-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pv-edit-tip {
+  font-size: 11px;
+  opacity: 0.55;
+  margin-right: auto;
 }
 
 .codeview {

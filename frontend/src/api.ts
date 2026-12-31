@@ -63,6 +63,33 @@ export const api = {
   processedFileUrl(path: string): string {
     return `/api/processed/file?path=${encodeURIComponent(path)}`
   },
+  async saveProcessedFile(path: string, content: string): Promise<{ ok: boolean }> {
+    return json(
+      await fetch(`/api/processed/file?path=${encodeURIComponent(path)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      }),
+    )
+  },
+  async saveProjectFile(projectId: string, path: string, content: string): Promise<{ ok: boolean }> {
+    return json(
+      await fetch(`/api/projects/${projectId}/file?path=${encodeURIComponent(path)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      }),
+    )
+  },
+  async saveRootFile(root: string, path: string, content: string): Promise<{ ok: boolean }> {
+    return json(
+      await fetch(`/api/roots/file?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      }),
+    )
+  },
   async removeProcessedRun(path: string): Promise<{ ok: boolean }> {
     return json(await fetch(`/api/processed/run?path=${encodeURIComponent(path)}`, { method: 'DELETE' }))
   },

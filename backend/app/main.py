@@ -128,6 +128,36 @@ async def project_files(project_id: str, path: str = Query(".")):
         raise HTTPException(400, str(exc))
 
 
+class WriteFileBody(BaseModel):
+    content: str
+
+
+MAX_EDIT_BYTES = 5 * 1024 * 1024
+
+
+def _write_text_file(target: Path, content: str) -> None:
+    """Overwrite an existing text file, bounded in size."""
+    if len(content.encode("utf-8")) > MAX_EDIT_BYTES:
+        raise HTTPException(413, "文件超过 5MB，不支持在线编辑")
+    try:
+        target.write_text(content, encoding="utf-8")
+    except OSError as exc:
+        raise HTTPException(500, f"写入失败: {exc}")
+
+
+@app.put("/api/projects/{project_id}/file")
+async def put_project_file(project_id: str, path: str, body: WriteFileBody):
+    project = _project_or_404(project_id)
+    try:
+        target = projects.resolve_under(project["workspace"], path)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(400, str(exc))
+    if not target.is_file():
+        raise HTTPException(404, "文件不存在")
+    _write_text_file(target, body.content)
+    return {"ok": True}
+
+
 @app.get("/api/projects/{project_id}/file")
 async def project_file(project_id: str, path: str):
     project = _project_or_404(project_id)
@@ -169,6 +199,23 @@ async def roots_files(root: str = Query(...), path: str = Query(".")):
         return projects.list_files(str(rp), path)
     except (ValueError, PermissionError) as exc:
         raise HTTPException(400, str(exc))
+
+
+@app.put("/api/roots/file")
+async def put_roots_file(body: WriteFileBody, root: str = Query(...), path: str = Query(...)):
+    rp = Path(_validated_root(root))
+    ws = settings.workspace.resolve()
+    # External read roots are read-only here: only files inside the workspace are editable
+    if rp != ws and ws not in rp.parents:
+        raise HTTPException(403, "外部数据根为只读，不能编辑")
+    try:
+        target = projects.resolve_under(str(rp), path)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(400, str(exc))
+    if not target.is_file():
+        raise HTTPException(404, "文件不存在")
+    _write_text_file(target, body.content)
+    return {"ok": True}
 
 
 @app.get("/api/roots/file")
@@ -248,6 +295,18 @@ async def processed_files(path: str = Query(".")):
         return projects.list_files(settings.workspace, path)
     except (ValueError, PermissionError) as exc:
         raise HTTPException(400, str(exc))
+
+
+@app.put("/api/processed/file")
+async def put_processed_file(path: str, body: WriteFileBody):
+    try:
+        target = projects.resolve_under(settings.workspace, path)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(400, str(exc))
+    if not target.is_file():
+        raise HTTPException(404, "文件不存在")
+    _write_text_file(target, body.content)
+    return {"ok": True}
 
 
 @app.get("/api/processed/file")
