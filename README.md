@@ -90,5 +90,5 @@ managed from the UI without editing TOML.
 - [x] Conversation persistence & replay (per project, with flow-graph rebuild)
 - [x] Inline editing of plan cards (adjust parameters before executing)
 - [x] Flow panel rendering from psrmcp `workflow_run` persisted state (workflow cards expand into per-step nodes, rebuilt from history)
-- [ ] Domain-specific tool-result rendering: profile plots, catalog tables, quality badges
+- [x] Domain-specific tool-result rendering: inline plots, catalog chips, quality badges
 - [ ] Direct file-panel actions that bypass the LLM

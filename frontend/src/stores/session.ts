@@ -45,6 +45,7 @@ export const useSessionStore = defineStore('session', {
   state: () => ({
     sessionId: crypto.randomUUID(),
     projectId: localStorage.getItem('pulseflow.project') ?? '',
+    workspace: '',
     turns: [] as Turn[],
     streaming: false,
     flowNodes: [] as FlowNode[],

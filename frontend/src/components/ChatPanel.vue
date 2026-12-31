@@ -2,6 +2,7 @@
 import { nextTick, ref, watch } from 'vue'
 import MarkdownIt from 'markdown-it'
 import { NButton, NInput, NTag } from 'naive-ui'
+import { api } from '../api'
 import { useSessionStore } from '../stores/session'
 import type { PlanStep, ToolItem } from '../types'
 
@@ -27,6 +28,122 @@ const onKeydown = (e: KeyboardEvent) => {
 
 const confirmPlan = (item: ToolItem) => {
   store.send('确认执行该处理计划。')
+}
+
+// ---- Domain-specific rendering of tool results ----
+
+// Split on top-level commas (ignore commas inside quotes / brackets).
+function splitTop(s: string): string[] {
+  const parts: string[] = []
+  let buf = ''
+  let depth = 0
+  let quote = ''
+  for (const ch of s) {
+    if (quote) {
+      buf += ch
+      if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      buf += ch
+      continue
+    }
+    if (ch === '(' || ch === '[' || ch === '{') depth++
+    if (ch === ')' || ch === ']' || ch === '}') depth--
+    if (ch === ',' && depth === 0) {
+      parts.push(buf)
+      buf = ''
+      continue
+    }
+    buf += ch
+  }
+  if (buf) parts.push(buf)
+  return parts
+}
+
+function catalogChips(item: ToolItem): { k: string; v: string }[] {
+  if (item.name !== 'catalog_get' && item.name !== 'catalog_query') return []
+  const chips: { k: string; v: string }[] = []
+  for (const line of (item.summary ?? '').split('\n')) {
+    const t = line.match(/^\*\*(.+?)\*\*\s*$/)
+    if (t) {
+      chips.push({ k: '源', v: t[1] })
+      continue
+    }
+    const b = line.match(/^\s*-\s*(.+)$/)
+    if (!b) continue
+    for (const seg of splitTop(b[1])) {
+      const m = seg.match(/^(.+?)\s*[=:]\s*(.+)$/)
+      if (m) chips.push({ k: m[1].trim(), v: m[2].trim() })
+    }
+  }
+  return chips
+}
+
+function qualityBadges(item: ToolItem): { label: string; value: string; kind: string }[] {
+  const s = item.summary ?? ''
+  const out: { label: string; value: string; kind: string }[] = []
+  if (item.name === 'quality_check') {
+    const v = s.match(/Quality check:\s*(\w+)/)
+    if (v) out.push({ label: '质检', value: v[1], kind: v[1].toLowerCase() === 'ok' ? 'ok' : 'warn' })
+    const met = s.match(/-\s*metrics:\s*(.+)/)
+    if (met) {
+      const kv: Record<string, string> = {}
+      for (const seg of splitTop(met[1])) {
+        const i = seg.indexOf('=')
+        if (i > 0) kv[seg.slice(0, i).trim()] = seg.slice(i + 1).trim()
+      }
+      if (kv.snr) out.push({ label: 'S/N', value: Number(kv.snr).toFixed(1), kind: 'info' })
+      if (kv.rfi_bad_channels)
+        out.push({ label: '坏通道', value: kv.rfi_bad_channels, kind: Number(kv.rfi_bad_channels) > 0 ? 'warn' : 'ok' })
+      if (kv.rfi_fraction)
+        out.push({ label: 'RFI', value: (Number(kv.rfi_fraction) * 100).toFixed(1) + '%', kind: Number(kv.rfi_fraction) > 0.05 ? 'warn' : 'ok' })
+      if (kv.nchan) out.push({ label: '通道', value: kv.nchan, kind: 'info' })
+      if (kv.nbin) out.push({ label: '相位箱', value: kv.nbin, kind: 'info' })
+      if (kv.dm) out.push({ label: 'DM', value: kv.dm, kind: 'info' })
+    }
+  }
+  if (item.name === 'profile_measure') {
+    const m = s.match(/S\/N = ([\d.]+)/)
+    if (m) out.push({ label: 'S/N', value: m[1], kind: 'info' })
+    const f = s.match(/FWHM = ([\d.]+\s*\w+)/)
+    if (f) out.push({ label: 'FWHM', value: f[1], kind: 'info' })
+  }
+  if (item.name === 'rfi_scan') {
+    const m = s.match(/(\d+) bad channels \(([\d.]+)%\)/)
+    if (m) out.push({ label: '坏道', value: `${m[1]} (${m[2]}%)`, kind: Number(m[1]) > 0 ? 'warn' : 'ok' })
+  }
+  return out
+}
+
+// Plot artifacts referenced in the summary (.png/.jpg paths) rendered inline.
+// Workspace-relative or absolute paths under the workspace are served by the roots API.
+function plotUrls(item: ToolItem): string[] {
+  const s = item.summary ?? ''
+  const ws = store.workspace
+  if (!ws || !s) return []
+  const urls: string[] = []
+  const re = /([A-Za-z0-9_\-\u4e00-\u9fff./]+\.(?:png|jpe?g))(?![\w.])/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(s))) {
+    let rel = m[1]
+    if (rel.startsWith(ws + '/')) rel = rel.slice(ws.length + 1)
+    if (rel.startsWith('/')) continue // outside the workspace: not servable
+    // Bare filename (tool summaries often name generated plots without a dir):
+    // the backend searches the processed trees for it.
+    const url = !rel.includes('/')
+      ? `/api/processed/find-file?name=${encodeURIComponent(rel)}`
+      : rel.startsWith('processed/')
+        ? api.processedFileUrl(rel)
+        : `/api/roots/file?root=${encodeURIComponent(ws)}&path=${encodeURIComponent(rel)}`
+    if (!urls.includes(url)) urls.push(url)
+  }
+  return urls
+}
+
+function hideImg(e: Event) {
+  ;(e.target as HTMLImageElement).style.display = 'none'
 }
 
 // ---- Inline plan card editing ----
@@ -103,6 +220,17 @@ const argPreview = (item: ToolItem): string => {
                 </NTag>
               </div>
               <div v-if="argPreview(item)" class="tool-args">{{ argPreview(item) }}</div>
+              <div v-if="qualityBadges(item).length" class="badges">
+                <span v-for="(b, i) in qualityBadges(item)" :key="i" class="badge" :class="b.kind">
+                  <b>{{ b.label }}</b>{{ b.value }}
+                </span>
+              </div>
+              <div v-if="catalogChips(item).length" class="chips">
+                <span v-for="(c, i) in catalogChips(item)" :key="i" class="chip"><b>{{ c.k }}</b>{{ c.v }}</span>
+              </div>
+              <div v-if="plotUrls(item).length" class="plots">
+                <img v-for="(u, i) in plotUrls(item)" :key="i" :src="u" @error="hideImg" />
+              </div>
               <details v-if="item.summary" class="tool-detail">
                 <summary>工具输出</summary>
                 <pre>{{ item.summary }}</pre>
@@ -260,6 +388,72 @@ const argPreview = (item: ToolItem): string => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.badge {
+  font-size: 12px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.16);
+}
+
+.badge b {
+  margin-right: 5px;
+  opacity: 0.7;
+}
+
+.badge.ok {
+  background: rgba(99, 226, 183, 0.18);
+  color: #2f9e77;
+}
+
+.badge.warn {
+  background: rgba(251, 146, 60, 0.2);
+  color: #d97706;
+}
+
+.badge.info {
+  background: rgba(64, 152, 252, 0.16);
+  color: #4098fc;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.chip {
+  font-size: 12px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.14);
+}
+
+.chip b {
+  margin-right: 5px;
+  opacity: 0.7;
+}
+
+.plots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.plots img {
+  max-width: 100%;
+  max-height: 260px;
+  border-radius: 8px;
 }
 
 .tool-detail {

@@ -261,6 +261,34 @@ async def processed_file(path: str):
     return FileResponse(target)
 
 
+@app.get("/api/processed/find-file")
+async def processed_find_file(name: str = Query(...)):
+    """Serve a file from the processed trees by bare filename.
+
+    Tool summaries often mention generated plots by bare name only. Restricted
+    to a bare filename (no path separators) searched under the processed trees.
+    """
+    if "/" in name or "\\" in name or name.startswith("."):
+        raise HTTPException(400, "bare filename required")
+    ws = settings.workspace
+    matches: list[Path] = []
+    base = ws / "processed"
+    if base.is_dir():
+        try:
+            matches = [p for p in base.rglob(name) if p.is_file()]
+        except OSError:
+            matches = []
+    if not matches and ws.is_dir():
+        try:
+            matches = [p for p in ws.glob(f"processed_*/**/{name}") if p.is_file()]
+        except OSError:
+            matches = []
+    if not matches:
+        raise HTTPException(404, f"processed 树内未找到: {name}")
+    matches.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return FileResponse(matches[0])
+
+
 # ---- chat (SSE) ----
 
 

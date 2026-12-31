@@ -322,6 +322,7 @@ onMounted(async () => {
   } catch {
     workspace.value = ''
   }
+  store.workspace = workspace.value
   await refreshProjects()
   if (store.projectId && !store.streaming) await store.loadConversation(store.projectId)
   await refreshTree()
