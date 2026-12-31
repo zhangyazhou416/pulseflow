@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { Handle, Position, VueFlow } from '@vue-flow/core'
 import { Background } from '@vue-flow/background'
 import { Controls } from '@vue-flow/controls'
+import { NDrawer, NDrawerContent, NTag } from 'naive-ui'
 import { useSessionStore } from '../stores/session'
 import { dark } from '../theme'
 import type { Node } from '@vue-flow/core'
@@ -30,6 +31,49 @@ const edges = computed(() =>
     animated: true,
   })),
 )
+
+// ---- node click -> detail drawer (arguments / repro commands / raw output) ----
+const showDetail = ref(false)
+
+const selected = computed(() => {
+  if (!showDetail.value) return null
+  return store.flowNodes.find((n) => n.id === selectedId.value) ?? null
+})
+
+const selectedId = ref('')
+
+function onNodeClick(e: { node: { id: string } }) {
+  selectedId.value = e.node.id
+  showDetail.value = true
+}
+
+const sourceItem = computed(() => {
+  const refId = selected.value?.refId
+  if (!refId) return null
+  for (const t of store.turns) {
+    for (const it of t.items) {
+      if (it.kind === 'tool' && it.id === refId) return it
+    }
+  }
+  return null
+})
+
+const argsText = computed(() =>
+  JSON.stringify(sourceItem.value?.arguments ?? {}, null, 2),
+)
+
+/** Reproduction command blocks (```bash fenced) from the tool output summary. */
+const reproBlocks = computed<string[]>(() => {
+  const s = sourceItem.value?.summary ?? ''
+  const blocks: string[] = []
+  const re = /```(?:bash|sh)?\s*\n([\s\S]*?)```/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(s))) {
+    const body = m[1].trim()
+    if (body) blocks.push(body)
+  }
+  return blocks
+})
 </script>
 
 <template>
@@ -43,6 +87,7 @@ const edges = computed(() =>
       <VueFlow
         v-if="store.flowNodes.length"
         :nodes="nodes"
+        @node-click="onNodeClick"
         :edges="edges"
         fit-view-on-init
         :max-zoom="1"
@@ -68,6 +113,35 @@ const edges = computed(() =>
         <p>对话中每一次 psrmcp 工具调用都会在这里生成一个节点，实时显示运行状态。</p>
       </div>
     </div>
+
+    <NDrawer v-model:show="showDetail" :width="500" placement="right">
+      <NDrawerContent :title="`节点详情 · ${selected?.label ?? ''}`" closable>
+        <div v-if="selected" class="detail">
+          <div class="detail-row">
+            <span class="detail-label">状态</span>
+            <NTag size="small" :type="selected.status === 'ok' ? 'success' : selected.status === 'error' ? 'error' : 'info'">
+              {{ selected.status === 'ok' ? '完成' : selected.status === 'error' ? '失败' : selected.status === 'skipped' ? '跳过' : '运行中' }}
+            </NTag>
+          </div>
+          <div class="detail-row" v-if="selected.detail">
+            <span class="detail-label">概要</span>
+            <span class="detail-value">{{ selected.detail }}</span>
+          </div>
+          <div class="detail-block">
+            <div class="detail-label">工具调用参数</div>
+            <pre class="code">{{ argsText }}</pre>
+          </div>
+          <div class="detail-block" v-if="reproBlocks.length">
+            <div class="detail-label">复现命令</div>
+            <pre v-for="(blk, i) in reproBlocks" :key="i" class="code">{{ blk }}</pre>
+          </div>
+          <div class="detail-block" v-if="sourceItem?.summary">
+            <div class="detail-label">工具输出</div>
+            <pre class="code out">{{ sourceItem.summary }}</pre>
+          </div>
+        </div>
+      </NDrawerContent>
+    </NDrawer>
   </div>
 </template>
 
@@ -180,6 +254,55 @@ const edges = computed(() =>
   font-size: 12px;
   opacity: 0.65;
   line-height: 1.7;
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.detail-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.detail-label {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.75;
+  min-width: 88px;
+}
+
+.detail-value {
+  font-size: 12px;
+  opacity: 0.85;
+  word-break: break-all;
+}
+
+.detail-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.code {
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: rgba(24, 24, 28, 0.92);
+  color: #e3e3e6;
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin: 0;
+}
+
+.code.out {
+  max-height: 320px;
+  overflow-y: auto;
 }
 
 /* vue-flow's built-in Controls / edges are hardcoded light — invert for the dark theme */

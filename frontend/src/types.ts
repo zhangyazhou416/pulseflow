@@ -78,6 +78,8 @@ export interface FlowNode {
   tool: string
   status: ToolStatus | 'skipped'
   detail: string
+  /** ToolItem id this node was built from (step nodes point at their workflow card) */
+  refId: string
 }
 
 export interface FlowEdge {

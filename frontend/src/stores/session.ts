@@ -95,7 +95,7 @@ export const useSessionStore = defineStore('session', {
       for (const t of this.turns) {
         for (const it of t.items) {
           if (it.kind !== 'tool') continue
-          this.addFlowNode(it.id, it.name, shortArgs(it.arguments))
+          this.addFlowNode(it.id, it.name, shortArgs(it.arguments), it.id)
           const node = this.flowNodes.find((n) => n.id === it.id)
           if (node) {
             node.status = it.status
@@ -105,7 +105,7 @@ export const useSessionStore = defineStore('session', {
             // Historical cards saved before this feature have no wfSteps: backfill from the summary
             if (!it.wfSteps?.length) it.wfSteps = parseWorkflowSteps(it.summary ?? '')
             for (const s of it.wfSteps ?? []) {
-              this.addFlowNode(`${it.id}:s${s.index}`, `${s.index}. ${s.tool}`, s.detail ?? '')
+              this.addFlowNode(`${it.id}:s${s.index}`, `${s.index}. ${s.tool}`, s.detail ?? '', it.id)
               const sn = this.flowNodes[this.flowNodes.length - 1]
               sn.status = s.status
             }
@@ -259,9 +259,9 @@ export const useSessionStore = defineStore('session', {
         }
       }
     },
-    addFlowNode(id: string, tool: string, detail: string) {
+    addFlowNode(id: string, tool: string, detail: string, refId = id) {
       const prev = this.flowNodes[this.flowNodes.length - 1]
-      this.flowNodes.push({ id, label: tool, tool, status: 'running', detail })
+      this.flowNodes.push({ id, label: tool, tool, status: 'running', detail, refId })
       if (prev) this.flowEdges.push({ source: prev.id, target: id })
     },
   },
