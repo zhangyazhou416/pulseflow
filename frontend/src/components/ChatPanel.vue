@@ -261,6 +261,7 @@ const argPreview = (item: ToolItem): string => {
                 <NTag size="small" :type="item.status === 'ok' ? 'success' : item.status === 'error' ? 'error' : 'info'">
                   {{ item.status === 'ok' ? '完成' : item.status === 'error' ? '失败' : '运行中…' }}
                 </NTag>
+                <span v-if="item.durationMs != null" class="tool-duration">⏱ {{ fmtDur(item.durationMs) }}</span>
               </div>
               <div v-if="argPreview(item)" class="tool-args">{{ argPreview(item) }}</div>
               <div v-if="qualityBadges(item).length" class="badges">
@@ -448,6 +449,12 @@ const argPreview = (item: ToolItem): string => {
 
 .is-error .dot {
   background: #e88080;
+}
+
+.tool-duration {
+  font-size: 11px;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
 }
 
 .tool-name {

@@ -264,6 +264,8 @@ export const useSessionStore = defineStore('session', {
         case 'tool_end': {
           const item = turn.items.find((i) => i.kind === 'tool' && i.id === ev.id)
           if (item && item.kind === 'tool') {
+            item.endedAt = Date.now()
+            if (item.startedAt) item.durationMs = item.endedAt - item.startedAt
             const summary = ev.summary ?? ''
             // A job_get poll while its job is still running is NOT terminal:
             // keep the card running and surface live progress instead.

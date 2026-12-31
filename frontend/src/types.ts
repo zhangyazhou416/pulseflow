@@ -57,6 +57,10 @@ export interface ToolItem {
   elapsed_s?: number
   /** psrmcp-estimated seconds remaining */
   eta_s?: number
+  /** wall-clock end of the call */
+  endedAt?: number
+  /** wall-clock duration (endedAt - startedAt) */
+  durationMs?: number
 }
 
 export interface PlanStep {
