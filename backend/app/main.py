@@ -24,6 +24,7 @@ logging.basicConfig(level=logging.INFO)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    projects.purge_legacy_projects()
     await bridge.start()
     yield
     await bridge.stop()

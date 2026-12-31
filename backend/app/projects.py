@@ -1,14 +1,17 @@
 """Project store (JSON file) + safe workspace file listing.
 
-psrmcp 被它的配置锁定在一个工作区里，所以项目 = 工作区下的一个子目录
-（ws/projects/<名称>-<id>）。新建项目就是在这个工作区里开一个新目录，
+psrmcp 被它的配置锁定在一个工作区里，所以项目 = 工作区下的一个子目录。
+学习 psrmcp 数据集分树的唯一性做法：项目身份从项目名派生、不存储——
+code = sha256("projects:<clean_name>")[:6]，目录名与 id 统一为
+<code>_<clean_name>（同 psrmcp 的 <dataset-code>_<name>）；同名项目恒为
+同一个目录/id，projects.json 丢了也能从磁盘扫描重算身份。
 全部路径访问都经 resolve() 越界检查。
 """
+import hashlib
 import json
 import re
 import shutil
 import time
-import uuid
 from pathlib import Path
 
 from . import config as app_config
@@ -30,36 +33,139 @@ def _write(store: dict[str, dict]) -> None:
     STORE_PATH.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+PROJECT_NAME_MAX = 40  # 同 psrmcp 数据集名上限，避免目录/id 过长
+
+
+def derive_project_identity(name: str) -> tuple[str, str]:
+    """从项目名派生 (code, clean_name)，与 psrmcp 数据集 key 同一思路：
+
+    code = sha256("projects:<clean_name>")[:6]，确定性、不存储、跨重启稳定；
+    clean_name 保留 Unicode 字母数字（中文项目名可用），其余字符折叠成 "_"。
+    目录名与 id 统一为 f"{code}_{clean_name}"。
+    """
+    clean = re.sub(r"[^\w.+-]+", "_", name, flags=re.UNICODE).strip("._") or "project"
+    clean = clean[:PROJECT_NAME_MAX]
+    anchor = f"projects:{clean}"
+    code = hashlib.sha256(anchor.encode("utf-8", "surrogatepass")).hexdigest()[:6]
+    return code, clean
+
+
+def _project_dir_name(name: str) -> str:
+    code, clean = derive_project_identity(name)
+    return f"{code}_{clean}"
+
+
+def _scan_projects() -> dict[str, dict]:
+    """从磁盘 projects/ 扫描派生式项目目录（projects.json 丢失时的身份来源）。"""
+    ws = settings.workspace
+    base = ws / "projects"
+    found: dict[str, dict] = {}
+    if not base.is_dir():
+        return found
+    try:
+        entries = list(base.iterdir())
+    except OSError:
+        return found
+    for d in entries:
+        if not d.is_dir():
+            continue
+        m = re.fullmatch(r"([0-9a-f]{6})_(.+)", d.name)
+        if not m:
+            continue  # 旧式/非派生目录不认，留给迁移或忽略
+        code, clean = m.groups()
+        exp_code, exp_clean = derive_project_identity(clean)
+        if code != exp_code or clean != exp_clean:
+            continue  # 目录名与派生规则不符，不误认
+        try:
+            mtime = d.stat().st_mtime
+        except OSError:
+            continue
+        found[d.name] = {
+            "id": d.name,
+            "name": clean,
+            "workspace": str(d),
+            "created_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(mtime)),
+        }
+    return found
+
+
+_DERIVED_ID_RE = re.compile(r"[0-9a-f]{6}_.+")
+
+
+def purge_legacy_projects() -> None:
+    """启动时清空所有旧式（随机 id）项目：条目、目录、对话档案、归账产物全删。
+
+    保留派生格式的项目（id 形如 <6hex>_<name>）。projects/ 下不再符合派生
+    规则的遗留目录也一并清扫。
+    """
+    store = _read()
+    for pid in [p for p in store if not _DERIVED_ID_RE.fullmatch(p)]:
+        try:
+            delete_project(pid, purge_processed=True)
+        except Exception:  # noqa: BLE001 - 单个失败不阻塞清扫
+            pass
+    # projects/ 下非派生格式的遗留目录（已删除项目的残留）
+    base = settings.workspace / "projects"
+    if base.is_dir():
+        for d in list(base.iterdir()):
+            if d.is_dir() and not _DERIVED_ID_RE.fullmatch(d.name):
+                shutil.rmtree(d, ignore_errors=True)
+    # 孤儿对话档案
+    conv_dir = DATA_DIR / "conversations"
+    if conv_dir.is_dir():
+        keep = set(_read().keys())
+        for f in conv_dir.glob("*.json"):
+            if f.stem not in keep:
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+
+
 def list_projects() -> list[dict]:
-    return sorted(_read().values(), key=lambda p: p["created_at"])
+    store = _read()
+    found = _scan_projects()
+    missing = {k: v for k, v in found.items() if k not in store}
+    if missing:
+        store.update(missing)  # 扫描发现的派生项目回填元数据（幂等 id 已可从磁盘重算）
+        _write(store)
+    return sorted(store.values(), key=lambda p: p["created_at"])
 
 
 def create_project(name: str) -> dict:
-    """在工作区的 projects/ 下建一个新项目目录，作为左侧列表的一个新条目。"""
+    """在工作区 projects/ 下建项目目录：身份由项目名派生，同名即同一项目（幂等）。
+
+    目录名/id = <code>_<clean_name>（同 psrmcp <dataset-code>_<name>）。
+    已存在同名项目（或同名目录）时直接返回/复活，不建重复目录。
+    """
     name = (name or "").strip()
     if not name:
         raise ValueError("项目名称不能为空")
     ws = settings.workspace
     if not ws.is_dir():
         raise ValueError(f"psrmcp 工作区不存在: {ws}")
-    safe = re.sub(r'[/\\:*?"<>|\s]+', "-", name).strip("-") or "project"
-    pid = uuid.uuid4().hex[:12]
-    root = ws / "projects" / f"{safe}-{pid[:6]}"
-    root.mkdir(parents=True, exist_ok=True)
+    pid = _project_dir_name(name)
+    root = ws / "projects" / pid
     store = _read()
+    if pid in store and Path(store[pid]["workspace"]).is_dir():
+        return store[pid]  # 同名项目已存在：同一个目录/id，直接复用
+    root.mkdir(parents=True, exist_ok=True)
     project = {
         "id": pid,
         "name": name,
         "workspace": str(root),
         "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
-    store[project["id"]] = project
+    store[pid] = project
     _write(store)
     return project
 
 
 def get_project(project_id: str) -> dict:
     project = _read().get(project_id)
+    if project is None:
+        # 元数据丢失时尝试从派生目录名重算身份（不写入，读路径无副作用）
+        project = _scan_projects().get(project_id)
     if project is None:
         raise KeyError(project_id)
     return project

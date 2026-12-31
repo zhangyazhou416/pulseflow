@@ -153,7 +153,10 @@ const preview = ref<{ show: boolean; name: string; path: string; kind: string; c
 
 async function refreshProjects() {
   projects.value = await api.projects()
-  if (!store.projectId && projects.value.length > 0) store.setProject(projects.value[0].id)
+  // 选中项失效（旧项目 id 迁移/被删）时回落到第一个项目
+  if (projects.value.length > 0 && !projects.value.some((p) => p.id === store.projectId)) {
+    store.setProject(projects.value[0].id)
+  }
 }
 
 async function refreshTree() {
