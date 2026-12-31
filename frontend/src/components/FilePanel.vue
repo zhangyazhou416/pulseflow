@@ -227,6 +227,31 @@ const procRz = makeVResizer('pf-left-proc-h', 170, 84, true)
 const processedTree = ref<TreeOption[]>([])
 let procTimer: ReturnType<typeof setInterval> | null = null
 
+const procMenuShow = ref(false)
+const procMenuX = ref(0)
+const procMenuY = ref(0)
+const procMenuPath = ref('')
+
+function procCtx(e: MouseEvent, path: string) {
+  e.preventDefault()
+  procMenuPath.value = path
+  procMenuX.value = e.clientX
+  procMenuY.value = e.clientY
+  procMenuShow.value = true
+}
+
+async function removeProcessedRun() {
+  procMenuShow.value = false
+  if (!procMenuPath.value) return
+  if (!window.confirm(`删除处理产物目录 ${procMenuPath.value}？（不可恢复）`)) return
+  try {
+    await api.removeProcessedRun(procMenuPath.value)
+  } catch (err) {
+    window.alert(`删除失败: ${(err as Error).message}`)
+  }
+  refreshProcessed()
+}
+
 async function refreshProcessed() {
   try {
     const dirs = await api.processed()
@@ -365,6 +390,16 @@ function toRootOptions(root: string, children: { name: string; path: string; is_
     is_dir: c.is_dir,
   }))
 }
+
+const procNodeProps = ({ option }: { option: TreeOption }) => ({
+  onContextmenu: (e: MouseEvent) => {
+    // Only run-level nodes (processed/<dataset>/<session>) are removable.
+    const key = String(option.key ?? '')
+    if (key.startsWith('proc:') && key.slice(5).split('/').length === 3) {
+      procCtx(e, key.slice(5))
+    }
+  },
+})
 
 const IMAGE = ['png', 'jpg', 'jpeg', 'svg', 'gif', 'webp']
 const MD = ['md', 'markdown']
@@ -547,6 +582,7 @@ onMounted(async () => {
           label-field="label"
           children-field="children"
           :on-load="loadDir"
+          :node-props="procNodeProps"
           @update:selected-keys="onSelect"
         />
         <div v-else class="empty-hint">暂无处理产物。跑一次处理，产物会出现在 processed/<数据集>/<会话>/ 下。</div>
@@ -601,6 +637,17 @@ onMounted(async () => {
       placement="bottom-start"
       @select="onCtxSelect"
       @clickoutside="ctxShow = false"
+    />
+
+    <NDropdown
+      trigger="manual"
+      :show="procMenuShow"
+      :x="procMenuX"
+      :y="procMenuY"
+      :options="[{ label: '删除此运行目录', key: 'del' }]"
+      placement="bottom-start"
+      @select="removeProcessedRun"
+      @clickoutside="procMenuShow = false"
     />
 
     <NModal v-model:show="cfgShow" preset="card" :title="`直达执行 · ${cfgTool}`" style="width: 560px">

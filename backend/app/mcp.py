@@ -7,7 +7,9 @@ up its directories without touching other projects' artifacts. Conversations wit
 import asyncio
 import logging
 import os
+import signal
 from contextlib import AsyncExitStack
+from pathlib import Path
 from typing import Any
 
 from mcp import ClientSession, StdioServerParameters, stdio_client
@@ -25,11 +27,13 @@ class _Sess:
         self.stack: AsyncExitStack | None = None
         self.session: ClientSession | None = None
         self.lock = asyncio.Lock()
+        self.pids: set[int] = set()
 
     async def get(self) -> ClientSession:
         async with self.lock:
             if self.session is not None:
                 return self.session
+            before = _psrmcp_pids()
             command = settings.psrmcp_command
             log.info("starting psrmcp[%s] via %s", self.key or "default", command)
             stack = AsyncExitStack()
@@ -47,6 +51,10 @@ class _Sess:
             except BaseException:
                 await stack.aclose()
                 raise
+            # Track the spawned OS processes so stop can SIGKILL stragglers:
+            # psrmcp does not always exit on stdin EOF, and a live child keeps
+            # processed/sessions directories alive (rmtree would fail).
+            self.pids = _psrmcp_pids() - before
             self.stack, self.session = stack, session
             log.info("psrmcp[%s] connected", self.key or "default")
             return session
@@ -61,6 +69,14 @@ class _Sess:
                         await self.stack.aclose()
                 except Exception:  # noqa: BLE001
                     log.warning("psrmcp[%s] aclose failed (ignored)", self.key or "default")
+            # Make sure the OS processes are really gone before callers remove
+            # directories the child may still hold.
+            for pid in self.pids:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            self.pids = set()
             self.stack, self.session = None, None
 
 
@@ -96,6 +112,26 @@ class McpBridge:
     async def stop(self) -> None:
         for key in list(self._sessions):
             await self.stop_key(key)
+
+
+def _psrmcp_pids() -> set[int]:
+    """OS pids of psrmcp children of this backend process (uv wrapper + server)."""
+    out: set[int] = set()
+    me = os.getpid()
+    for d in Path("/proc").iterdir():
+        if not d.name.isdigit() or int(d.name) == me:
+            continue
+        try:
+            status = (d / "status").read_text(encoding="utf-8", errors="replace")
+            ppid_line = next(ln for ln in status.splitlines() if ln.startswith("PPid:"))
+            if int(ppid_line.split()[1]) != me:
+                continue
+            cmd = (d / "cmdline").read_bytes().decode("utf-8", errors="replace").replace("\x00", " ")
+            if "psrmcp" in cmd:
+                out.add(int(d.name))
+        except (OSError, ValueError, StopIteration):
+            continue
+    return out
 
 
 bridge = McpBridge()

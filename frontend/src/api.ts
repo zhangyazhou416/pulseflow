@@ -63,6 +63,9 @@ export const api = {
   processedFileUrl(path: string): string {
     return `/api/processed/file?path=${encodeURIComponent(path)}`
   },
+  async removeProcessedRun(path: string): Promise<{ ok: boolean }> {
+    return json(await fetch(`/api/processed/run?path=${encodeURIComponent(path)}`, { method: 'DELETE' }))
+  },
 
   // ---- read_roots multi-root browsing ----
   async rootsFiles(

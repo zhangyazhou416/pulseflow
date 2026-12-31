@@ -261,6 +261,20 @@ async def processed_file(path: str):
     return FileResponse(target)
 
 
+@app.delete("/api/processed/run")
+async def delete_processed_run(path: str = Query(...)):
+    """Delete one processed run directory (workspace-relative path).
+
+    Accepts the same shapes the attribution records use: legacy
+    processed_<ts>_<sid> at the workspace root, and the new-style
+    processed/<dataset>/<session> leaf under the keyed tree.
+    """
+    ok = projects.remove_run(path)
+    if not ok:
+        raise HTTPException(400, f"无法删除（不存在或路径不允许）: {path}")
+    return {"ok": True}
+
+
 @app.get("/api/processed/find-file")
 async def processed_find_file(name: str = Query(...)):
     """Serve a file from the processed trees by bare filename.

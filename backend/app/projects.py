@@ -237,9 +237,18 @@ def delete_project(project_id: str, purge_processed: bool = True) -> list[str]:
         target = (parent / name).resolve()
         if target.parent != parent or not target.is_dir():
             return False
-        shutil.rmtree(target, ignore_errors=True)
-        removed.append(name)
-        return True
+        # A lingering psrmcp child can hold files for a moment: retry before giving up.
+        for attempt in range(4):
+            try:
+                shutil.rmtree(target)
+                removed.append(name)
+                return True
+            except OSError:
+                if attempt == 3:
+                    shutil.rmtree(target, ignore_errors=True)
+                    return False
+                time.sleep(1.0)
+        return False
 
     def _rm_run(rel: str) -> bool:
         p = Path(rel)
@@ -306,6 +315,36 @@ def list_session_dirs() -> list[Path]:
         return [e for e in (ws / "sessions").iterdir() if e.is_dir()]
     except OSError:
         return []
+
+
+def remove_run(rel: str) -> bool:
+    """Delete one processed run directory by workspace-relative path.
+
+    Accepts the two recognized shapes only: legacy processed_<ts>_<sid> under
+    the workspace root, and processed/<dataset>/<session> under the keyed tree.
+    """
+    ws = settings.workspace.resolve()
+    keyed = _keyed_base()
+    p = Path(rel)
+    if p.is_absolute() or ".." in p.parts:
+        return False
+    if len(p.parts) == 1 and rel.startswith("processed_"):
+        target = (ws / rel).resolve()
+        if target.parent == ws and target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+            return True
+        return False
+    if keyed is not None and len(p.parts) == 3 and p.parts[0] == keyed.name:
+        target = (ws / rel).resolve()
+        if target.parent.parent == keyed and target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
+            parent = target.parent
+            try:
+                parent.rmdir()  # drop the dataset dir when no sessions remain
+            except OSError:
+                pass
+            return True
+    return False
 
 
 def attach_dirs(project_id: str, processed: list[str], sessions: list[str]) -> None:
