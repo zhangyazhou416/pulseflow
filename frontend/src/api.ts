@@ -34,7 +34,7 @@ export const api = {
     return `/api/projects/${projectId}/file?path=${encodeURIComponent(path)}`
   },
 
-  // ---- 会话持久化 ----
+  // ---- Conversation persistence ----
   async getConversation(
     projectId: string,
   ): Promise<{ session_id: string; turns: unknown[] } | null> {
@@ -53,7 +53,7 @@ export const api = {
     )
   },
 
-  // ---- 工作区级处理产物（processed/<数据集>/<会话>/，不属于任何项目）----
+  // ---- Workspace-level processed artifacts (processed/<dataset>/<session>/, not project-scoped) ----
   async processed(): Promise<{ name: string; path: string; mtime: string }[]> {
     return json(await fetch('/api/processed'))
   },
@@ -64,7 +64,7 @@ export const api = {
     return `/api/processed/file?path=${encodeURIComponent(path)}`
   },
 
-  // ---- read_roots 多根浏览 ----
+  // ---- read_roots multi-root browsing ----
   async rootsFiles(
     root: string,
     path = '.',
@@ -79,7 +79,7 @@ export const api = {
     return `/api/roots/file?root=${encodeURIComponent(root)}&path=${encodeURIComponent(path)}`
   },
 
-  // ---- 数据根目录管理 ----
+  // ---- Data roots management ----
   async getDataRoots(): Promise<{ workspace: string; extra_roots: string[] }> {
     return json(await fetch('/api/dataroots'))
   },
@@ -104,7 +104,7 @@ export interface ChatRequestBody {
   history: { role: string; content: string }[]
 }
 
-/** POST + SSE 流式读取（EventSource 只支持 GET，所以自己解析 SSE 帧）。 */
+/** POST + streaming SSE read (EventSource is GET-only, so parse SSE frames manually). */
 async function postSSE(
   url: string,
   body: unknown,
@@ -134,7 +134,7 @@ async function postSSE(
           try {
             onEvent(JSON.parse(line.slice(6)) as ChatEvent)
           } catch {
-            // 忽略残缺帧
+            // Ignore malformed frames
           }
         }
       }
@@ -150,7 +150,7 @@ export async function streamChat(
   return postSSE('/api/chat', body, onEvent, signal)
 }
 
-/** 按编辑后的 steps 直接执行 workflow_run（绕过 LLM），事件流与 chat 同构。 */
+/** Run workflow_run directly with edited steps (bypassing the LLM); event stream is isomorphic to chat. */
 export function streamPlanExecute(
   body: { project_id: string | null; steps: unknown[] },
   onEvent: (ev: ChatEvent) => void,

@@ -8,7 +8,7 @@ import { dark, toggleTheme } from './theme'
 
 const theme = computed(() => (dark.value ? darkTheme : null))
 
-// 面板宽度拖拽：持久化到 localStorage，双击复位。invert=拖左变宽（右侧面板）。
+// Panel width drag: persisted to localStorage, double-click resets. invert = dragging left widens (right panel).
 const resizing = ref(0)
 
 function useResizer(key: string, def: number, min: number, maxFrac: number, invert = false) {

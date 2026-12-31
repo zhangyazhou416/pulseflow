@@ -73,7 +73,7 @@ async def tools():
 
 class ProjectBody(BaseModel):
     name: str
-    workspace: str | None = None  # 已废弃：工作区由 psrmcp 配置唯一确定
+    workspace: str | None = None  # Deprecated: the workspace is fixed by the psrmcp config
 
 
 @app.get("/api/projects")
@@ -91,7 +91,7 @@ async def post_project(body: ProjectBody):
 
 @app.delete("/api/projects/{project_id}")
 async def remove_project(project_id: str, purge: bool = Query(True)):
-    # 先停掉该项目的 psrmcp 子进程，避免它持有/重建即将删除的目录
+    # Stop the project's psrmcp child first so it cannot hold/recreate the dirs being removed
     await bridge.stop_key(project_id)
     removed = projects.delete_project(project_id, purge_processed=purge)
     conversations.delete(project_id)
@@ -154,7 +154,7 @@ async def get_dataroots():
 
 
 def _validated_root(root: str) -> Path:
-    """根必须在 psrmcp 生效配置的 read_roots 白名单内，否则拒绝浏览。"""
+    """The root must be in the effective config's read_roots allowlist, otherwise browsing is rejected."""
     allow = [str(r) for r in config.EFFECTIVE_CONFIG.get("data", {}).get("read_roots", [])]
     rp = str(Path(root).expanduser().resolve())
     if rp not in allow:
@@ -193,7 +193,7 @@ async def add_dataroot(body: DataRootBody):
         roots.append(str(p))
         config.save_extra_roots(roots)
         config.generate_effective_config()
-        await bridge.stop()  # 子进程惰性重建，重启后拿到新 read_roots
+        await bridge.stop()  # Children respawn lazily and pick up the new read_roots
     return {"workspace": str(settings.workspace), "extra_roots": roots}
 
 
@@ -210,9 +210,9 @@ async def remove_dataroot(path: str = Query(...)):
 
 
 def _processed_runs() -> list[tuple[str, object, float]]:
-    """按修改时间倒序返回处理产物运行目录 (label, abs_path, mtime)。
+    """Processed run dirs by mtime descending (label, abs_path, mtime).
 
-    新版 psrmcp 布局 processed/<dataset>/<session>/，旧版根下 processed_* 兼容。
+    New psrmcp layout processed/<dataset>/<session>/, with legacy root-level processed_* kept working.
     """
     ws = settings.workspace
     out: list[tuple[str, object, float]] = []
@@ -282,12 +282,12 @@ def _project_summary(project_id: str | None) -> str | None:
 
 
 def _artifact_snapshot() -> tuple[set[str], set[str]]:
-    """快照当前的 processed 运行目录（相对路径）与 sessions 目录名，用于轮次前后 diff 归账。"""
+    """Snapshot current processed run dirs (relative) and session dir names for turn diff attribution."""
     return set(projects.list_processed_runs()), {d.name for d in projects.list_session_dirs()}
 
 
 def _attribute_artifacts(project_id: str | None, before: tuple[set[str], set[str]]) -> None:
-    """把轮次期间新出现的 processed 运行目录 / sessions 目录记到项目名下。"""
+    """Attach processed run dirs / sessions dirs that appeared during the turn to the project."""
     if not project_id:
         return
     bp, bs = before
@@ -295,7 +295,7 @@ def _attribute_artifacts(project_id: str | None, before: tuple[set[str], set[str
     new_s = sorted({d.name for d in projects.list_session_dirs()} - bs)
     try:
         projects.attach_dirs(project_id, new_p, new_s)
-    except Exception:  # noqa: BLE001 - 归账失败不影响对话
+    except Exception:  # noqa: BLE001 - attribution failure must not affect the conversation
         logging.exception("attach dirs failed")
 
 
@@ -307,8 +307,8 @@ async def chat(body: ChatBody):
         queue.put_nowait(event)
 
     async def worker() -> None:
-        # 归账：本轮对话期间新出现的 processed 运行目录 / sessions 目录记到项目名下
-        # （项目专属 psrmcp 子进程只会在自己的轮次里产生新目录，归属精确）。
+        # Attribution: processed run dirs / sessions dirs that appeared during this turn
+        # are attached to the project (a project's psrmcp child only creates new dirs in its own turns).
         before = _artifact_snapshot()
         try:
             await run_turn(body.history, _project_summary(body.project_id), emit,
@@ -347,10 +347,10 @@ class PlanExecuteBody(BaseModel):
 
 @app.post("/api/plan/execute")
 async def plan_execute(body: PlanExecuteBody):
-    """按（可能修改过参数的）steps 直接执行 workflow_run，绕过 LLM。
+    """Run workflow_run directly with (possibly edited) steps, bypassing the LLM.
 
-    事件流与 /api/chat 同构：workflow_run 受理异步任务后用 job_get 轮询到
-    结束，前端同一张工具卡从「运行中」翻到终态，流程图/会话存档照常更新。
+    Event stream is isomorphic to /api/chat: workflow_run accepts an async task, job_get polls
+    until it finishes; the frontend flips the same tool card to its final state; flow graph and
     """
     queue: asyncio.Queue = asyncio.Queue()
 
@@ -360,7 +360,7 @@ async def plan_execute(body: PlanExecuteBody):
     async def worker() -> None:
         key = body.project_id or ""
         call_id = "wf_" + uuid.uuid4().hex[:6]
-        open_id: str | None = None  # 已发 tool_start 但还没发 tool_end 的卡片
+        open_id: str | None = None  # card with tool_start sent but no tool_end yet
         before = _artifact_snapshot()
         try:
             open_id = call_id
@@ -369,7 +369,7 @@ async def plan_execute(body: PlanExecuteBody):
             res = await bridge.call_tool(key, "workflow_run", {"steps": body.steps})
             text = tool_result_text(res)
             ok = not bool(getattr(res, "isError", False))
-            emit({"type": "tool_end", "id": call_id, "ok": ok, "summary": text[:600]})
+            emit({"type": "tool_end", "id": call_id, "ok": ok, "summary": text[:2000]})
             open_id = None
             if ok:
                 m = re.search(r'"job_id":\s*"([A-Za-z0-9_]+)"', text)
@@ -380,7 +380,7 @@ async def plan_execute(body: PlanExecuteBody):
                           "arguments": {"job_id": m.group(1), "wait_s": 30}})
                     summary = ""
                     poll_ok = True
-                    for _ in range(240):  # 240 × wait_s(30s) ≈ 2h 上限
+                    for _ in range(240):  # 240 x wait_s(30s) ~= 2h cap
                         res2 = await bridge.call_tool(
                             key, "job_get", {"job_id": m.group(1), "wait_s": 30})
                         summary = tool_result_text(res2)
@@ -391,7 +391,7 @@ async def plan_execute(body: PlanExecuteBody):
                         if not busy:
                             break
                     emit({"type": "tool_end", "id": poll_id, "ok": poll_ok,
-                          "summary": summary[:600]})
+                          "summary": summary[:2000]})
                     open_id = None
         except Exception as exc:  # noqa: BLE001
             logging.exception("plan execute failed")

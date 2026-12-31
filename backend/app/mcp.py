@@ -1,8 +1,8 @@
 """Per-project stdio connections to psrmcp.
 
-每个项目一个独立 psrmcp 子进程：任务队列、workflow 状态、processed
-产物目录都天然按项目隔离——删项目时可以连进程带目录一起清理，不会
-误伤其他项目的产物。无项目的对话走 "" 默认会话。
+One stdio psrmcp child per project: job queues, workflow state, and processed output
+directories are naturally isolated per project — deleting a project stops its process and cleans
+up its directories without touching other projects' artifacts. Conversations without a project use the "" default session.
 """
 import asyncio
 import logging
@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 
 
 class _Sess:
-    """一条 stdio 连接（一个 psrmcp 子进程），惰性拉起。"""
+    """One stdio connection (one psrmcp child), spawned lazily."""
 
     def __init__(self, key: str) -> None:
         self.key = key
@@ -34,10 +34,10 @@ class _Sess:
             log.info("starting psrmcp[%s] via %s", self.key or "default", command)
             stack = AsyncExitStack()
             try:
-                # 透传完整环境：SDK 默认最小环境会剥掉 LD_LIBRARY_PATH，
-                # dspsr/psrchive 都要靠它找 CUDA/PSRCHIVE 库。
-                # PSRMCP_CONFIG 指向 pulseflow 生成的合并配置（继承系统
-                # ~/.psrmcp.toml + 覆盖层），与系统的 psrmcp 用法互不干扰
+                # Pass the full environment through: the SDK's minimal default env strips
+                # LD_LIBRARY_PATH, which dspsr/psrchive need to find CUDA/PSRCHIVE libs.
+                # PSRMCP_CONFIG points to the merged config pulseflow generated (system
+                # ~/.psrmcp.toml + overlay) — independent from system-wide psrmcp usage
                 env = dict(os.environ)
                 env["PSRMCP_CONFIG"] = str(EFFECTIVE_CONFIG_PATH)
                 params = StdioServerParameters(command=command[0], args=list(command[1:]), env=env)
@@ -55,8 +55,8 @@ class _Sess:
         async with self.lock:
             if self.stack is not None:
                 try:
-                    # psrmcp 偶发不干净退出会让 aclose 抛错甚至挂住，
-                    # 带超时兜底：清理流程不能被子进程拖死
+                    # psrmcp occasionally exits uncleanly, making aclose raise or hang;
+                    # bound it with a timeout so cleanup is never dragged down by the child
                     async with asyncio.timeout(10):
                         await self.stack.aclose()
                 except Exception:  # noqa: BLE001
@@ -74,7 +74,7 @@ class McpBridge:
         return self._sessions[key]
 
     async def start(self) -> None:
-        """兼容 lifespan：会话改为按需拉起，这里无需动作。"""
+        """Kept for lifespan compatibility: sessions are spawned lazily on demand."""
 
     async def session(self, key: str = "") -> ClientSession:
         return await self._entry(key).get()
@@ -88,7 +88,7 @@ class McpBridge:
         return await session.call_tool(name, arguments, read_timeout_seconds=TOOL_READ_TIMEOUT_S)
 
     async def stop_key(self, key: str) -> None:
-        """结束某项目（或默认）的 psrmcp 子进程。"""
+        """Stop one project's (or the default) psrmcp child process."""
         if key in self._sessions:
             await self._sessions.pop(key).close()
             log.info("psrmcp[%s] stopped", key or "default")

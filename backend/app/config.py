@@ -20,9 +20,9 @@ DEFAULT_PSRMCP_COMMAND = "uv --directory /home/zhangyazhou/Desktop/mygit/psrmcp 
 # Tools like accelsearch / workflow_run can legitimately run for minutes.
 TOOL_READ_TIMEOUT_S = float(os.getenv("TOOL_READ_TIMEOUT_S", "7200"))
 
-# psrmcp 配置分层：系统 ~/.psrmcp.toml（PSRMCP_CONFIG 指定）为基底，
-# backend/psrmcp.pulseflow.toml 覆盖层叠上去，生成 data/psrmcp-effective.toml
-# 给 pulseflow 拉起的子进程用——继承系统配置，但不与系统用法互相干扰。
+# psrmcp config layering: system ~/.psrmcp.toml (pointed to by PSRMCP_CONFIG) is the base,
+# backend/psrmcp.pulseflow.toml overlay goes on top, generating data/psrmcp-effective.toml
+# for pulseflow-spawned children — inherits the system config without interfering with it.
 OVERLAY_CONFIG_PATH = BACKEND_DIR / "psrmcp.pulseflow.toml"
 EFFECTIVE_CONFIG_PATH = DATA_DIR / "psrmcp-effective.toml"
 
@@ -50,7 +50,7 @@ def _build_effective_config() -> dict:
 
 
 def load_extra_roots() -> list[str]:
-    """界面里增补的数据根目录（绝对路径），存 data/extra_roots.json。"""
+    """Extra data roots added from the UI (absolute paths), stored in data/extra_roots.json."""
     try:
         roots = json.loads(EXTRA_ROOTS_PATH.read_text(encoding="utf-8"))
         return [str(r) for r in roots] if isinstance(roots, list) else []
@@ -64,10 +64,10 @@ def save_extra_roots(roots: list[str]) -> None:
 
 
 def generate_effective_config() -> dict:
-    """系统配置 + 覆盖层 + UI 增补数据根 -> data/psrmcp-effective.toml。
+    """System config + overlay + UI extra data roots -> data/psrmcp-effective.toml.
 
-    read_roots 语义：覆盖层/基底的列表为骨架，再确保 workspace 与增补根
-    都在列（去重保序）。改完调用方需重启子进程才能生效。
+    read_roots semantics: the overlay/base list is the skeleton; the workspace and extra roots
+    are always ensured present (deduplicated, order preserved). Restart child processes for changes to apply.
     """
     merged = _deep_merge(_load_toml(Path(os.getenv("PSRMCP_CONFIG", str(Path.home() / ".psrmcp.toml")))),
                          _load_toml(OVERLAY_CONFIG_PATH))
@@ -94,10 +94,10 @@ EFFECTIVE_CONFIG = generate_effective_config()
 
 
 def detect_workspace() -> Path:
-    """psrmcp 只在它配置锁定的目录里读写，所以整个应用只有这一个工作区。
+    """psrmcp only reads/writes inside the directory locked by its config, so the app has exactly one workspace.
 
-    取自合并后配置的 [server].workspace（继承系统配置，可被覆盖层改写）；
-    PULSEFLOW_WORKSPACE 环境变量可整体覆盖，测试/多实例时用。
+    Taken from the merged config's [server].workspace (inherited, overridable via the overlay);
+    the PULSEFLOW_WORKSPACE env var overrides everything (testing / multi-instance).
     """
     env = os.getenv("PULSEFLOW_WORKSPACE")
     if env:

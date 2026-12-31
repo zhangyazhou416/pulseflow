@@ -116,6 +116,11 @@ const edges = computed(() =>
   border-color: #e88080;
 }
 
+.psr-node.is-skipped {
+  border-color: rgba(128, 128, 128, 0.45);
+  opacity: 0.6;
+}
+
 .psr-node.is-running {
   border-color: #4098fc;
 }
@@ -155,6 +160,11 @@ const edges = computed(() =>
   animation: none;
 }
 
+.is-skipped .dot {
+  background: #909090;
+  animation: none;
+}
+
 @keyframes pulse {
   0%,
   100% {
@@ -172,7 +182,7 @@ const edges = computed(() =>
   line-height: 1.7;
 }
 
-/* vue-flow 自带的 Controls / 连线是硬编码浅色，深色主题下要反色 */
+/* vue-flow's built-in Controls / edges are hardcoded light — invert for the dark theme */
 .is-dark :deep(.vue-flow__controls) {
   background: rgba(30, 30, 34, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.12);

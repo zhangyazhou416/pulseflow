@@ -1,6 +1,15 @@
 import { defineStore } from 'pinia'
 import { api, streamChat, streamPlanExecute } from '../api'
-import type { ChatEvent, FlowEdge, FlowNode, PlanStep, TextItem, ToolItem, Turn } from '../types'
+import type {
+  ChatEvent,
+  FlowEdge,
+  FlowNode,
+  PlanStep,
+  TextItem,
+  ToolItem,
+  Turn,
+  WfStep,
+} from '../types'
 
 function shortArgs(args: Record<string, unknown>): string {
   const keys = ['input', 'archive', 'path', 'file', 'goal', 'template', 'dm', 'source']
@@ -11,6 +20,25 @@ function shortArgs(args: Record<string, unknown>): string {
     if (parts.length >= 2) break
   }
   return parts.join(' · ') || Object.keys(args).slice(0, 3).join(', ')
+}
+
+/** Parse per-step status lines from workflow_run / job_get result summaries:
+ *  "- ✓ 1. fold (dedisperse): Dedispersion complete…" / "- ✗ 1. … — [E_…] …" */
+function parseWorkflowSteps(summary: string): WfStep[] {
+  const steps: WfStep[] = []
+  const mark: Record<string, WfStep['status']> = { '✓': 'ok', '✗': 'error', '⏭': 'skipped' }
+  for (const line of summary.split('\n')) {
+    const m = line.match(/^\s*-\s*([✓✗⏭⚠]?)\s*(\d+)\.\s*([\w-]+)\s*\(([\w-]+)\)\s*[:：—-]\s*(.*)$/)
+    if (!m) continue
+    steps.push({
+      index: Number(m[2]),
+      name: m[3],
+      tool: m[4],
+      status: mark[m[1]] ?? 'running',
+      detail: m[5].slice(0, 100),
+    })
+  }
+  return steps
 }
 
 export const useSessionStore = defineStore('session', {
@@ -24,7 +52,7 @@ export const useSessionStore = defineStore('session', {
     controller: null as AbortController | null,
   }),
   getters: {
-    /** 只把已完成的文本回传给模型；工具卡片留在 UI 侧，工具循环由后端每轮重建。 */
+    /** Only feed completed text back to the model; tool cards stay UI-side and the tool loop is rebuilt by the backend each turn. */
     history(state): { role: string; content: string }[] {
       return state.turns
         .map((t) => ({
@@ -42,7 +70,7 @@ export const useSessionStore = defineStore('session', {
       this.projectId = id
       localStorage.setItem('pulseflow.project', id)
     },
-    /** 切换/进入项目时载入上次对话；没有存档就清空上下文。 */
+    /** Load the last conversation when entering/switching projects; clear context when none exists. */
     async loadConversation(id: string) {
       this.turns = []
       this.flowNodes = []
@@ -56,11 +84,11 @@ export const useSessionStore = defineStore('session', {
           return
         }
       } catch {
-        /* 后端没起就当没有存档 */
+        /* backend down: treat as no archive */
       }
       this.sessionId = crypto.randomUUID()
     },
-    /** 从 turns 里的工具卡片重建流程图节点（历史回放）。 */
+    /** Rebuild the flow graph from tool cards in turns (history replay); workflow_run expands into per-step nodes. */
     rebuildFlow() {
       this.flowNodes = []
       this.flowEdges = []
@@ -73,6 +101,15 @@ export const useSessionStore = defineStore('session', {
             node.status = it.status
             node.detail = (it.summary ?? '').slice(0, 80)
           }
+          if (it.name === 'workflow_run') {
+            // Historical cards saved before this feature have no wfSteps: backfill from the summary
+            if (!it.wfSteps?.length) it.wfSteps = parseWorkflowSteps(it.summary ?? '')
+            for (const s of it.wfSteps ?? []) {
+              this.addFlowNode(`${it.id}:s${s.index}`, `${s.index}. ${s.tool}`, s.detail ?? '')
+              const sn = this.flowNodes[this.flowNodes.length - 1]
+              sn.status = s.status
+            }
+          }
         }
       }
     },
@@ -84,7 +121,7 @@ export const useSessionStore = defineStore('session', {
           turns: JSON.parse(JSON.stringify(this.turns)) as unknown[],
         })
       } catch {
-        /* 保存失败不打断对话 */
+        /* save failure must not interrupt the conversation */
       }
     },
     newChat() {
@@ -100,7 +137,7 @@ export const useSessionStore = defineStore('session', {
       this.streaming = false
       this.saveConversation()
     },
-    /** 按编辑后的 steps 直接执行计划（绕过 LLM），事件流复用 chat 的处理。 */
+    /** Execute a plan directly with edited steps (bypassing the LLM); reuses the chat event handling. */
     async executePlan(steps: PlanStep[]) {
       if (this.streaming || !steps.length) return
       const label = steps.map((s) => s.tool).join(' → ')
@@ -165,7 +202,7 @@ export const useSessionStore = defineStore('session', {
     applyEvent(turn: Turn, ev: ChatEvent) {
       switch (ev.type) {
         case 'plan': {
-          // 把解析出的步骤挂到对应 plan_processing 工具卡上，供内联编辑
+          // Attach parsed steps to the matching plan_processing card for inline editing
           const item = this.turns
             .flatMap((t) => t.items)
             .find((i) => i.kind === 'tool' && i.id === ev.id)
@@ -198,6 +235,16 @@ export const useSessionStore = defineStore('session', {
           if (item && item.kind === 'tool') {
             item.status = ev.ok ? 'ok' : 'error'
             item.summary = ev.summary ?? ''
+            // Terminal summaries of workflow_run / job_get carry per-step status:
+            // parse them and expand the flow graph into a step chain.
+            if (item.name === 'workflow_run' || item.name === 'job_get') {
+              const steps = parseWorkflowSteps(item.summary)
+              if (steps.length) {
+                item.wfSteps = steps
+                this.rebuildFlow()
+                break
+              }
+            }
           }
           const node = this.flowNodes.find((n) => n.id === ev.id)
           if (node) {

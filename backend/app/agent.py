@@ -24,7 +24,7 @@ EventEmitter = Callable[[dict], None]
 
 
 def _split_args(argstr: str) -> list[str]:
-    """按顶层逗号切分 key=value 串，忽略引号/括号内的逗号。"""
+    """Split a key=value string on top-level commas, ignoring commas inside quotes/brackets."""
     parts: list[str] = []
     buf: list[str] = []
     depth = 0
@@ -54,7 +54,7 @@ def _split_args(argstr: str) -> list[str]:
 
 
 def _coerce_value(v: str) -> Any:
-    """参数值尽量转成 JSON 原生类型；${…} 引用与裸词保留字符串。"""
+    """Coerce an argument value into a JSON-native type when possible; ${…} refs and bare words stay strings."""
     v = v.strip().strip("`")
     try:
         return json.loads(v)
@@ -63,14 +63,15 @@ def _coerce_value(v: str) -> Any:
 
 
 def parse_plan_steps(text: str) -> list[dict]:
-    """从 plan_processing 的文本里解析步骤 -> [{id, tool, args}]，尽力而为。
+    """Parse steps from plan_processing text -> [{id, tool, args}], best effort.
 
-    步骤行形如「1. dedisperse (input=synth.fil, dm_override=0.001, nchan=1024)」，
-    中英文计划头的编号行格式一致。解析失败就少给编辑能力，不影响原流程。
+    Step lines look like "1. dedisperse (input=synth.fil, dm_override=0.001, nchan=1024)";
+    numbered lines share the same format under Chinese and English plan headers. Parse failures only
+    reduce editing capability, never affecting the original flow.
     """
     steps: list[dict] = []
     for line in text.splitlines():
-        # 行尾可能跟「— 说明」等注释，非贪婪到第一个右括号
+        # a trailing note (— comment) may follow the line; match non-greedy up to the first closing paren
         m = re.match(r"^\s*\d+\.\s*([A-Za-z_]\w*)\s*\((.*?)\)", line.strip())
         if not m:
             continue
@@ -86,7 +87,7 @@ def parse_plan_steps(text: str) -> list[dict]:
 
 
 def to_openai_tool(tool: Any) -> dict:
-    # mcp SDK >= 2.x 用 snake_case，老版本是 camelCase，两个都兜住
+    # mcp SDK >= 2.x uses snake_case, older versions camelCase — support both
     schema = (getattr(tool, "input_schema", None) or getattr(tool, "inputSchema", None)
               or {"type": "object", "properties": {}})
     return {
@@ -107,8 +108,8 @@ async def run_turn(
 ) -> str:
     """Run one user turn to completion, emitting protocol events via ``emit``.
 
-    session_key 是项目 id（无项目时 ""）：工具调用走该项目专属的 psrmcp
-    会话，产物与队列按项目隔离。
+    session_key is the project id ("" when none): tool calls run through that project's own psrmcp
+    session, keeping artifacts and job queues isolated per project.
 
     Event shapes (all dicts with a "type" key):
       message_delta {text}                  streamed assistant text
@@ -191,7 +192,8 @@ async def run_turn(
                 log.exception("tool %s failed", name)
                 content = f"工具执行失败: {exc}"
                 ok = False
-            emit({"type": "tool_end", "id": call_id, "ok": ok, "summary": content[:600]})
+            # workflow summaries carry per-step status lines: keep enough chars for them
+            emit({"type": "tool_end", "id": call_id, "ok": ok, "summary": content[:2000]})
             if name == "plan_processing":
                 emit({
                     "type": "plan",

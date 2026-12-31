@@ -1,11 +1,11 @@
 """Project store (JSON file) + safe workspace file listing.
 
-psrmcp 被它的配置锁定在一个工作区里，所以项目 = 工作区下的一个子目录。
-学习 psrmcp 数据集分树的唯一性做法：项目身份从项目名派生、不存储——
-code = sha256("projects:<clean_name>")[:6]，目录名与 id 统一为
-<code>_<clean_name>（同 psrmcp 的 <dataset-code>_<name>）；同名项目恒为
-同一个目录/id，projects.json 丢了也能从磁盘扫描重算身份。
-全部路径访问都经 resolve() 越界检查。
+psrmcp is locked by its config to one workspace, so a project = a subdirectory of it.
+Following the uniqueness approach of psrmcp's dataset-keyed trees, project identity is derived
+from the project name and never stored: code = sha256("projects:<clean_name>")[:6], and the
+directory name and id are unified as <code>_<clean_name> (like psrmcp's <dataset-code>_<name>).
+Same-named projects are always the same directory/id; if projects.json is lost, identities can be
+recomputed from a disk scan. All path access goes through resolve() containment checks.
 """
 import hashlib
 import json
@@ -33,14 +33,14 @@ def _write(store: dict[str, dict]) -> None:
     STORE_PATH.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-PROJECT_NAME_MAX = 40  # 同 psrmcp 数据集名上限，避免目录/id 过长
+PROJECT_NAME_MAX = 40  # same cap as psrmcp dataset names, keeps dirs/ids short
 
 
 def derive_project_identity(name: str) -> tuple[str, str]:
-    """从项目名派生 (code, clean_name)，与 psrmcp 数据集 key 同一思路：
+    """Derive (code, clean_name) from a project name — same idea as psrmcp dataset keys:
 
-    code = sha256("projects:<clean_name>")[:6]，确定性、不存储、跨重启稳定；
-    clean_name 保留 Unicode 字母数字（中文项目名可用），其余字符折叠成 "_"。
+    code = sha256("projects:<clean_name>")[:6]; deterministic, never stored, stable across restarts.
+    clean_name keeps Unicode word characters (Chinese names work); everything else folds to "_".
     目录名与 id 统一为 f"{code}_{clean_name}"。
     """
     clean = re.sub(r"[^\w.+-]+", "_", name, flags=re.UNICODE).strip("._") or "project"
@@ -56,7 +56,7 @@ def _project_dir_name(name: str) -> str:
 
 
 def _scan_projects() -> dict[str, dict]:
-    """从磁盘 projects/ 扫描派生式项目目录（projects.json 丢失时的身份来源）。"""
+    """Scan derived project directories under projects/ on disk (identity source when projects.json is lost)."""
     ws = settings.workspace
     base = ws / "projects"
     found: dict[str, dict] = {}
@@ -71,11 +71,11 @@ def _scan_projects() -> dict[str, dict]:
             continue
         m = re.fullmatch(r"([0-9a-f]{6})_(.+)", d.name)
         if not m:
-            continue  # 旧式/非派生目录不认，留给迁移或忽略
+            continue  # Not a derived directory — ignore
         code, clean = m.groups()
         exp_code, exp_clean = derive_project_identity(clean)
         if code != exp_code or clean != exp_clean:
-            continue  # 目录名与派生规则不符，不误认
+            continue  # Name does not re-derive to this code — do not misidentify
         try:
             mtime = d.stat().st_mtime
         except OSError:
@@ -93,24 +93,24 @@ _DERIVED_ID_RE = re.compile(r"[0-9a-f]{6}_.+")
 
 
 def purge_legacy_projects() -> None:
-    """启动时清空所有旧式（随机 id）项目：条目、目录、对话档案、归账产物全删。
+    """At startup, delete every legacy (random-id) project: entries, directories, conversation
 
-    保留派生格式的项目（id 形如 <6hex>_<name>）。projects/ 下不再符合派生
-    规则的遗留目录也一并清扫。
+    archives, attributed artifacts — all removed.
+    Projects in derived format (id like <6hex>_<name>) are preserved. Leftover directories under
     """
     store = _read()
     for pid in [p for p in store if not _DERIVED_ID_RE.fullmatch(p)]:
         try:
             delete_project(pid, purge_processed=True)
-        except Exception:  # noqa: BLE001 - 单个失败不阻塞清扫
+        except Exception:  # noqa: BLE001 - one failure must not block the sweep
             pass
-    # projects/ 下非派生格式的遗留目录（已删除项目的残留）
+    # Leftover non-derived directories under projects/ (residue of deleted projects)
     base = settings.workspace / "projects"
     if base.is_dir():
         for d in list(base.iterdir()):
             if d.is_dir() and not _DERIVED_ID_RE.fullmatch(d.name):
                 shutil.rmtree(d, ignore_errors=True)
-    # 孤儿对话档案
+    # Orphan conversation archives
     conv_dir = DATA_DIR / "conversations"
     if conv_dir.is_dir():
         keep = set(_read().keys())
@@ -127,16 +127,16 @@ def list_projects() -> list[dict]:
     found = _scan_projects()
     missing = {k: v for k, v in found.items() if k not in store}
     if missing:
-        store.update(missing)  # 扫描发现的派生项目回填元数据（幂等 id 已可从磁盘重算）
+        store.update(missing)  # Backfill metadata for derived projects found on disk (ids recompute deterministically)
         _write(store)
     return sorted(store.values(), key=lambda p: p["created_at"])
 
 
 def create_project(name: str) -> dict:
-    """在工作区 projects/ 下建项目目录：身份由项目名派生，同名即同一项目（幂等）。
+    """Create a project directory under <workspace>/projects/: identity is derived from the
 
-    目录名/id = <code>_<clean_name>（同 psrmcp <dataset-code>_<name>）。
-    已存在同名项目（或同名目录）时直接返回/复活，不建重复目录。
+    project name; same name means the same project (idempotent).
+    Directory name/id = <code>_<clean_name> (like psrmcp <dataset-code>_<name>). If a same-named
     """
     name = (name or "").strip()
     if not name:
@@ -148,7 +148,7 @@ def create_project(name: str) -> dict:
     root = ws / "projects" / pid
     store = _read()
     if pid in store and Path(store[pid]["workspace"]).is_dir():
-        return store[pid]  # 同名项目已存在：同一个目录/id，直接复用
+        return store[pid]  # Same-named project already exists: same dir/id, reuse it
     root.mkdir(parents=True, exist_ok=True)
     project = {
         "id": pid,
@@ -164,7 +164,7 @@ def create_project(name: str) -> dict:
 def get_project(project_id: str) -> dict:
     project = _read().get(project_id)
     if project is None:
-        # 元数据丢失时尝试从派生目录名重算身份（不写入，读路径无副作用）
+        # Metadata lost: recompute identity from the derived dir name (read-only, no side effects)
         project = _scan_projects().get(project_id)
     if project is None:
         raise KeyError(project_id)
@@ -172,10 +172,10 @@ def get_project(project_id: str) -> dict:
 
 
 def _keyed_base() -> Path | None:
-    """psrmcp 0.4.x 数据集分树根：<workspace>/<process_dir>（默认 processed）。
+    """psrmcp 0.4.x dataset-keyed tree root: <workspace>/<process_dir> (default "processed").
 
-    取生效配置 [server].process_dir；空串表示禁用，绝对路径若不在工作区内
-    则浏览接口覆盖不到，按无分树处理（旧版根下 processed_* 扫描兜底）。
+    Reads [server].process_dir from the effective config; empty string disables keying; an absolute
+    cannot be covered by the browse API and is treated as no keyed tree (legacy root-level scan fallback).
     """
     raw = str(app_config.EFFECTIVE_CONFIG.get("server", {}).get("process_dir", "processed") or "").strip()
     if not raw:
@@ -219,10 +219,10 @@ def delete_project(project_id: str, purge_processed: bool = True) -> list[str]:
         p = Path(rel)
         if p.is_absolute() or ".." in p.parts:
             return False
-        # 旧版：根下 processed_*
+        # Legacy: processed_* directly under the workspace root
         if len(p.parts) == 1 and rel.startswith("processed_"):
             return _rm(rel, ws)
-        # 新版：<process_dir>/<dataset>/<session>
+        # New style: <process_dir>/<dataset>/<session>
         if keyed is None:
             return False
         target = (ws / rel).resolve()

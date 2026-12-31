@@ -29,7 +29,7 @@ const confirmPlan = (item: ToolItem) => {
   store.send('确认执行该处理计划。')
 }
 
-// ---- 计划卡片内联编辑 ----
+// ---- Inline plan card editing ----
 const editingId = ref<string | null>(null)
 const editingText = ref('')
 const editingError = ref('')

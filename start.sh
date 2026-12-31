@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# PulseFlow 一键启动/停止/重启
-#   ./start.sh          启动 backend(8000) + frontend(5173)
-#   ./start.sh stop     停止两者
-#   ./start.sh restart  重启
+# PulseFlow one-click start / stop / restart
+#   ./start.sh          start backend (8000) + frontend (5173)
+#   ./start.sh stop     stop both
+#   ./start.sh restart  restart
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,7 +11,7 @@ mkdir -p "$LOG_DIR"
 
 http_ok() { curl -sf -m 2 "$1" >/dev/null 2>&1; }
 
-wait_http() { # <url> <名称> [次数]
+wait_http() { # <url> <name> [tries]
   local url="$1" name="$2" tries="${3:-60}"
   for _ in $(seq 1 "$tries"); do
     http_ok "$url" && return 0
@@ -21,8 +21,8 @@ wait_http() { # <url> <名称> [次数]
   return 1
 }
 
-kill_pattern() { # <pattern>：SIGTERM → 等退出 → SIGKILL
-  # uvicorn 优雅关闭可能卡在 psrmcp 子进程上，必须等死透再升级强杀
+kill_pattern() { # <pattern>: SIGTERM -> wait for exit -> SIGKILL
+  # uvicorn graceful shutdown can get stuck on the psrmcp child; wait for real death before SIGKILL
   pkill -f "$1" 2>/dev/null
   for _ in $(seq 1 10); do
     pgrep -f "$1" >/dev/null 2>&1 || return 0
@@ -37,8 +37,8 @@ start() {
     echo "• backend 已在运行（8000）"
   else
     echo "• 启动 backend…（首次会拉起 psrmcp，约几秒）"
-    # setsid + disown：新会话脱离脚本，bash 不会把它当前台子进程死等，
-    # 后续 stop 的 pkill 也能按命令行干净匹配
+    # setsid + disown: detach into a new session so bash never waits on it as a
+    # foreground child, and later stop can match it cleanly by command line
     cd "$ROOT/backend"
     setsid nohup uv run uvicorn app.main:app --port 8000 >>"$LOG_DIR/backend.log" 2>&1 </dev/null &
     disown || true
@@ -59,7 +59,7 @@ start() {
     if wait_http "http://localhost:5173/" frontend 30; then
       echo "✓ frontend http://localhost:5173  （日志 $LOG_DIR/frontend.log）"
     else
-      # 5173 被占时 vite 会换端口，从日志里找实际地址
+      # When 5173 is taken vite switches ports — read the actual URL from the log
       grep -o 'Local:.*517[0-9]/' "$LOG_DIR/frontend.log" | tail -1
     fi
   fi
@@ -70,8 +70,8 @@ stop() {
   kill_pattern 'uvicorn app.main:app'
   kill_pattern 'node .*vite'
   kill_pattern 'npm run dev'
-  # 击杀 pulseflow 自己拉起的 psrmcp 子进程（按 PSRMCP_CONFIG 环境变量识别，
-  # 不会误伤你在别处——比如 Claude Code 里——自己启动的 psrmcp）
+  # Kill psrmcp children spawned by pulseflow itself (identified via the PSRMCP_CONFIG env var,
+  # never touching your own psrmcp instances started elsewhere, e.g. in Claude Code)
   local effective="$ROOT/backend/data/psrmcp-effective.toml"
   for pid in $(pgrep -f 'run psrmcp' 2>/dev/null); do
     if tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -q "^PSRMCP_CONFIG=$effective\$"; then
@@ -86,5 +86,5 @@ case "${1:-start}" in
   start) start ;;
   stop) stop ;;
   restart) stop; start ;;
-  *) echo "用法: $0 {start|stop|restart}"; exit 1 ;;
+  *) echo "usage: $0 {start|stop|restart}"; exit 1 ;;
 esac

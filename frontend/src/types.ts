@@ -3,9 +3,9 @@ export interface Project {
   name: string
   workspace: string
   created_at: string
-  /** 本项目产生的处理产物运行目录（相对工作区路径），删项目时连带清理 */
+  /** Processed run dirs produced by this project (workspace-relative), removed with the project */
   processed?: string[]
-  /** 本项目专属 psrmcp 会话的 ses_* 目录名，删项目时连带清理 */
+  /** ses_* dir names of this project's own psrmcp session, removed with the project */
   sessions?: string[]
 }
 
@@ -23,6 +23,17 @@ export interface TextItem {
   text: string
 }
 
+export interface WfStep {
+  /** 1-based step index */
+  index: number
+  /** Step name, e.g. fold */
+  name: string
+  /** Tool name, e.g. dedisperse */
+  tool: string
+  status: ToolStatus | 'skipped'
+  detail?: string
+}
+
 export interface ToolItem {
   kind: 'tool'
   id: string
@@ -30,8 +41,10 @@ export interface ToolItem {
   arguments: Record<string, unknown>
   status: ToolStatus
   summary: string
-  /** plan_processing 卡片专属：解析出的可编辑步骤 */
+  /** plan_processing cards only: parsed editable steps */
   planSteps?: PlanStep[]
+  /** workflow_run cards only: per-step status parsed from the result summary */
+  wfSteps?: WfStep[]
 }
 
 export interface PlanStep {
@@ -63,7 +76,7 @@ export interface FlowNode {
   id: string
   label: string
   tool: string
-  status: ToolStatus
+  status: ToolStatus | 'skipped'
   detail: string
 }
 

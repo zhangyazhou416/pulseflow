@@ -2,7 +2,7 @@ import { ref } from 'vue'
 
 const KEY = 'pf-theme'
 
-/** 全局主题状态：App.vue 切换，FlowPanel 等读取；持久化到 localStorage。 */
+/** Global theme state: toggled in App.vue, read elsewhere (FlowPanel...); persisted to localStorage. */
 export const dark = ref(localStorage.getItem(KEY) !== 'light')
 
 export function toggleTheme() {

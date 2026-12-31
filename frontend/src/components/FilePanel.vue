@@ -24,7 +24,7 @@ const creating = ref(false)
 const newName = ref('')
 const createError = ref('')
 
-// ---- 数据根目录管理 ----
+// ---- Data roots management ----
 const rootsShow = ref(false)
 const rootsList = ref<string[]>([])
 const rootsWorkspace = ref('')
@@ -68,7 +68,7 @@ async function removeRoot(path: string) {
 const treeData = ref<TreeOption[]>([])
 const selectedKeys = ref<string[]>([])
 
-// ---- 三区高度竖向拖拽：项目区（上边往下拖=变高）、处理产物区（下边往上拖=变高）----
+// ---- Vertical height drag for the three sections: projects (drag down = taller), artifacts (drag up = taller) ----
 const panelEl = ref<HTMLElement | null>(null)
 
 function makeVResizer(key: string, def: number, min: number, invert = false) {
@@ -80,7 +80,7 @@ function makeVResizer(key: string, def: number, min: number, invert = false) {
 
   function clamp(v: number): number {
     const total = panelEl.value?.clientHeight ?? 640
-    // 另一区 + 两条拖拽条 + 文件区保底
+    // the other section + two drag bars + minimum for the files section
     const floor = 150 + 12 + 140
     const max = Math.max(min + 60, total - floor)
     return Math.min(max, Math.max(min, v))
@@ -111,7 +111,7 @@ function makeVResizer(key: string, def: number, min: number, invert = false) {
 const projRz = makeVResizer('pf-left-proj-h', 190, 96)
 const procRz = makeVResizer('pf-left-proc-h', 170, 84, true)
 
-// psrmcp 处理产物运行目录：processed/<数据集>/<会话>/（兼容旧版 processed_xxx）
+// psrmcp processed run dirs: processed/<dataset>/<session>/ (legacy processed_xxx compatible)
 const processedTree = ref<TreeOption[]>([])
 let procTimer: ReturnType<typeof setInterval> | null = null
 
@@ -125,7 +125,7 @@ async function refreshProcessed() {
       path: d.path,
     }))
   } catch {
-    /* 后端没起或无权限时静默，面板其余部分不受影响 */
+    /* backend down or denied: stay silent, the rest of the panel is unaffected */
   }
 }
 
@@ -153,14 +153,14 @@ const preview = ref<{ show: boolean; name: string; path: string; kind: string; c
 
 async function refreshProjects() {
   projects.value = await api.projects()
-  // 选中项失效（旧项目 id 迁移/被删）时回落到第一个项目
+  // Selected id invalid (migrated/deleted): fall back to the first project
   if (projects.value.length > 0 && !projects.value.some((p) => p.id === store.projectId)) {
     store.setProject(projects.value[0].id)
   }
 }
 
 async function refreshTree() {
-  // 文件区 = 所有 read_roots 的多根浏览（工作区 + 界面添加的数据根 + 继承根）
+  // Files section = multi-root browsing over all read_roots (workspace + UI-added + inherited roots)
   try {
     const d = await api.getDataRoots()
     treeData.value = d.roots.map((r) => ({
@@ -182,10 +182,10 @@ async function selectProject(id: string) {
 }
 
 async function removeProject(p: Project) {
-  await api.deleteProject(p.id) // 后端连带删对话档案/产物/子进程
+  await api.deleteProject(p.id) // backend also removes the conversation archive/artifacts/child process
   const next = projects.value.find((x) => x.id !== p.id)?.id ?? ''
   if (store.projectId === p.id) {
-    // 先切上下文再刷新列表，避免 refreshTree 打到已删除的项目上
+    // Switch context first, then refresh the list so refreshTree never hits the deleted project
     store.setProject(next)
     selectedKeys.value = []
     if (!store.streaming) {
@@ -213,7 +213,7 @@ function toTreeOptions(children: { name: string; path: string; is_dir: boolean }
   }))
 }
 
-/** 解析 root: 前缀的 key —— "root:<绝对路径>" 是根节点，"root:<绝对路径>:<相对路径>" 是内容。 */
+/** Parse a "root:"-prefixed key — "root:<abs>" is a root node, "root:<abs>:<rel>" is content. */
 function parseRootKey(key: string): { root: string; rel: string } | null {
   if (!key.startsWith('root:')) return null
   const rest = key.slice(5)
@@ -223,7 +223,7 @@ function parseRootKey(key: string): { root: string; rel: string } | null {
 }
 
 async function loadDir(node: TreeOption): Promise<void> {
-  // key 前缀区分两棵树（naive-ui 不保证透传自定义字段，key 一定保留）
+  // Key prefixes distinguish the two trees (naive-ui may not pass custom fields through, but always keeps keys)
   const key = String(node.key)
   if (key.startsWith('proc:')) {
     const sub = await api.processedFiles(String(node.path))
