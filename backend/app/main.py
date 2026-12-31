@@ -208,25 +208,36 @@ async def remove_dataroot(path: str = Query(...)):
 # ---- processed artifacts (workspace-level psrmcp output, not project-scoped) ----
 
 
-def _processed_dirs() -> list:
+def _processed_runs() -> list[tuple[str, object, float]]:
+    """按修改时间倒序返回处理产物运行目录 (label, abs_path, mtime)。
+
+    新版 psrmcp 布局 processed/<dataset>/<session>/，旧版根下 processed_* 兼容。
+    """
     ws = settings.workspace
-    try:
-        dirs = [e for e in ws.iterdir() if e.is_dir() and e.name.startswith("processed_")]
-    except OSError:
-        return []
-    dirs.sort(key=lambda p: p.name, reverse=True)
-    return dirs
+    out: list[tuple[str, object, float]] = []
+    for rel in projects.list_processed_runs():
+        p = ws / rel
+        try:
+            mtime = p.stat().st_mtime
+        except OSError:
+            continue
+        parts = rel.split("/")
+        label = rel if len(parts) == 1 else f"{parts[1]}/{parts[2]}"
+        out.append((label, p, mtime))
+    out.sort(key=lambda x: x[2], reverse=True)
+    return out
 
 
 @app.get("/api/processed")
 async def processed_list():
     out = []
-    for d in _processed_dirs()[:20]:
-        try:
-            mtime = time.strftime("%m-%d %H:%M:%S", time.localtime(d.stat().st_mtime))
-        except OSError:
-            mtime = ""
-        out.append({"name": d.name, "path": d.name, "mtime": mtime})
+    for label, p, mtime in _processed_runs()[:30]:
+        rel = p.relative_to(settings.workspace).as_posix()
+        out.append({
+            "name": label,
+            "path": rel,
+            "mtime": time.strftime("%m-%d %H:%M:%S", time.localtime(mtime)),
+        })
     return out
 
 
@@ -269,6 +280,24 @@ def _project_summary(project_id: str | None) -> str | None:
     return f"项目 {project['name']}，工作目录 {project['workspace']}"
 
 
+def _artifact_snapshot() -> tuple[set[str], set[str]]:
+    """快照当前的 processed 运行目录（相对路径）与 sessions 目录名，用于轮次前后 diff 归账。"""
+    return set(projects.list_processed_runs()), {d.name for d in projects.list_session_dirs()}
+
+
+def _attribute_artifacts(project_id: str | None, before: tuple[set[str], set[str]]) -> None:
+    """把轮次期间新出现的 processed 运行目录 / sessions 目录记到项目名下。"""
+    if not project_id:
+        return
+    bp, bs = before
+    new_p = sorted(set(projects.list_processed_runs()) - bp)
+    new_s = sorted({d.name for d in projects.list_session_dirs()} - bs)
+    try:
+        projects.attach_dirs(project_id, new_p, new_s)
+    except Exception:  # noqa: BLE001 - 归账失败不影响对话
+        logging.exception("attach dirs failed")
+
+
 @app.post("/api/chat")
 async def chat(body: ChatBody):
     queue: asyncio.Queue = asyncio.Queue()
@@ -277,23 +306,16 @@ async def chat(body: ChatBody):
         queue.put_nowait(event)
 
     async def worker() -> None:
-        # 归账：本轮对话期间新出现的 processed / sessions 目录记到项目名下
+        # 归账：本轮对话期间新出现的 processed 运行目录 / sessions 目录记到项目名下
         # （项目专属 psrmcp 子进程只会在自己的轮次里产生新目录，归属精确）。
-        before_p = {d.name for d in projects.list_processed_dirs()}
-        before_s = {d.name for d in projects.list_session_dirs()}
+        before = _artifact_snapshot()
         try:
             await run_turn(body.history, _project_summary(body.project_id), emit,
                            session_key=body.project_id or "")
         except Exception as exc:  # noqa: BLE001 - every failure must reach the UI
             queue.put_nowait({"type": "error", "message": str(exc)})
         finally:
-            if body.project_id:
-                new_p = sorted({d.name for d in projects.list_processed_dirs()} - before_p)
-                new_s = sorted({d.name for d in projects.list_session_dirs()} - before_s)
-                try:
-                    projects.attach_dirs(body.project_id, new_p, new_s)
-                except Exception:  # noqa: BLE001 - 归账失败不影响对话
-                    logging.exception("attach dirs failed")
+            _attribute_artifacts(body.project_id, before)
             queue.put_nowait({"type": "__end__"})
 
     async def gen():
@@ -338,6 +360,7 @@ async def plan_execute(body: PlanExecuteBody):
         key = body.project_id or ""
         call_id = "wf_" + uuid.uuid4().hex[:6]
         open_id: str | None = None  # 已发 tool_start 但还没发 tool_end 的卡片
+        before = _artifact_snapshot()
         try:
             open_id = call_id
             emit({"type": "tool_start", "id": call_id, "name": "workflow_run",
@@ -376,6 +399,7 @@ async def plan_execute(body: PlanExecuteBody):
                       "summary": f"执行失败: {exc}"})
             emit({"type": "error", "message": str(exc)})
         finally:
+            _attribute_artifacts(body.project_id, before)
             queue.put_nowait({"type": "__end__"})
 
     async def gen():

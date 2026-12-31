@@ -53,7 +53,7 @@ export const api = {
     )
   },
 
-  // ---- 工作区级处理产物（processed_xxx，不属于任何项目）----
+  // ---- 工作区级处理产物（processed/<数据集>/<会话>/，不属于任何项目）----
   async processed(): Promise<{ name: string; path: string; mtime: string }[]> {
     return json(await fetch('/api/processed'))
   },

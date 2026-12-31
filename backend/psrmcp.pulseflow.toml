@@ -12,6 +12,10 @@ max_concurrent_jobs = 1
 # PulseFlow 自己的工作区：项目目录、processed、sessions 都在这里，
 # 与系统 ~/.psrmcp.toml 里的 workspace 完全分开（要改就改成绝对路径）
 workspace = "/home/zhangyazhou/Desktop/mygit/pulseflow/backend/data/workspace"
+# 关闭跨进程的 processed 会话子层复用（默认 21600s）：每个项目的 psrmcp
+# 子进程各自建 session 子层，产物归属/删除才按项目隔离干净；
+# 同一进程内重进同一数据集仍复用自己内存里的子层，不受影响。
+process_dir_reuse_s = 0
 
 [data]
 read_roots = [

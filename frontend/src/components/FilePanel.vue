@@ -111,7 +111,7 @@ function makeVResizer(key: string, def: number, min: number, invert = false) {
 const projRz = makeVResizer('pf-left-proj-h', 190, 96)
 const procRz = makeVResizer('pf-left-proc-h', 170, 84, true)
 
-// 工作区根下的 processed_xxx（psrmcp 处理产物，不属于任何项目目录）
+// psrmcp 处理产物运行目录：processed/<数据集>/<会话>/（兼容旧版 processed_xxx）
 const processedTree = ref<TreeOption[]>([])
 let procTimer: ReturnType<typeof setInterval> | null = null
 
@@ -425,7 +425,7 @@ onMounted(async () => {
           :on-load="loadDir"
           @update:selected-keys="onSelect"
         />
-        <div v-else class="empty-hint">暂无处理产物。跑一次处理，processed_xxx 会出现在这里。</div>
+        <div v-else class="empty-hint">暂无处理产物。跑一次处理，产物会出现在 processed/<数据集>/<会话>/ 下。</div>
       </div>
     </div>
 
