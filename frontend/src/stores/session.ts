@@ -139,10 +139,10 @@ export const useSessionStore = defineStore('session', {
       this.saveConversation()
     },
     /** Execute a plan directly with edited steps (bypassing the LLM); reuses the chat event handling. */
-    async executePlan(steps: PlanStep[]) {
+    async executePlan(steps: PlanStep[], label?: string) {
       if (this.streaming || !steps.length) return
-      const label = steps.map((s) => s.tool).join(' → ')
-      this.turns.push({ role: 'user', items: [{ kind: 'text', text: `⚙ 按修改后的参数执行：${label}` }] })
+      const summary = label ?? steps.map((s) => s.tool).join(' → ')
+      this.turns.push({ role: 'user', items: [{ kind: 'text', text: `⚙ 直接执行：${summary}` }] })
       const turn: Turn = { role: 'assistant', items: [] }
       this.turns.push(turn)
 

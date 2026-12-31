@@ -4,6 +4,7 @@ import {
   NButton,
   NDrawer,
   NDrawerContent,
+  NDropdown,
   NInput,
   NModal,
   NPopconfirm,
@@ -13,7 +14,7 @@ import {
 import MarkdownIt from 'markdown-it'
 import { api } from '../api'
 import { useSessionStore } from '../stores/session'
-import type { Project } from '../types'
+import type { PlanStep, Project } from '../types'
 
 const store = useSessionStore()
 const md = new MarkdownIt({ breaks: true })
@@ -30,6 +31,117 @@ const rootsList = ref<string[]>([])
 const rootsWorkspace = ref('')
 const newRoot = ref('')
 const rootsError = ref('')
+
+// ---- Direct tool actions on files (bypass the LLM) ----
+// Right-click a file -> pick a common processing action -> confirm the
+// prefilled tool arguments -> executed via /api/plan/execute.
+
+const RAW_EXTS = ['dada', 'fil', 'sf']
+const ARCH_EXTS = ['ar', 'fits']
+
+const ctxShow = ref(false)
+const ctxX = ref(0)
+const ctxY = ref(0)
+const ctxFile = ref<{ path: string; name: string } | null>(null)
+
+const cfgShow = ref(false)
+const cfgTool = ref('')
+const cfgFile = ref('')
+const cfgArgsText = ref('')
+const cfgError = ref('')
+
+function extOfName(name: string): string {
+  return name.split('.').pop()?.toLowerCase() ?? ''
+}
+
+// Derive the pulsar name from a file name (J0437-4715.dada -> J0437-4715).
+function detectPulsar(name: string): string | null {
+  const m = name.match(/(J?\d{4}[+-]\d{1,4}[A-Z]?)/i)
+  if (!m) return null
+  const up = m[1].toUpperCase()
+  return up.startsWith('J') ? up : `J${up}`
+}
+
+interface ActionDef {
+  label: string
+  build: (relPath: string, pulsar: string | null) => Record<string, unknown>
+}
+
+const ACTIONS: Record<string, ActionDef> = {
+  fold: {
+    label: '折叠出轮廓 (dedisperse)',
+    build: (rel, pulsar) => {
+      const args: Record<string, unknown> = { input: rel, nchan: 1024, nbin: 1024 }
+      if (pulsar) args.pulsar_name = pulsar
+      return args
+    },
+  },
+  quality: {
+    label: '质量检查 (quality_check)',
+    build: (rel) => ({ archive: rel }),
+  },
+  measure: {
+    label: '轮廓测量 (profile_measure)',
+    build: (rel) => ({ archive: rel, generate_plot: true }),
+  },
+  standardize: {
+    label: '标准轮廓 (profile_standardize)',
+    build: (rel) => ({ archive: rel }),
+  },
+  rfi_scan: {
+    label: 'RFI 扫描 (rfi_scan)',
+    build: (rel) => ({ archive: rel }),
+  },
+}
+
+function openCtx(e: MouseEvent, path: string, name: string) {
+  if (!store.projectId) return
+  e.preventDefault()
+  ctxFile.value = { path, name }
+  ctxX.value = e.clientX
+  ctxY.value = e.clientY
+  ctxShow.value = true
+}
+
+const ctxOptions = computed(() => {
+  const ext = ctxFile.value ? extOfName(ctxFile.value.name) : ''
+  const keys: string[] = []
+  if (RAW_EXTS.includes(ext)) keys.push('fold')
+  if (ARCH_EXTS.includes(ext)) keys.push('quality', 'measure', 'standardize', 'rfi_scan')
+  return keys.map((k) => ({ label: ACTIONS[k].label, key: k }))
+})
+
+function onCtxSelect(key: string) {
+  ctxShow.value = false
+  if (!ctxFile.value || !ACTIONS[key]) return
+  const rel = ctxFile.value.path
+  cfgTool.value = key
+  cfgFile.value = rel
+  // Prefill the workflow steps array (what /api/plan/execute consumes),
+  // not a bare args object — runDirect validates the steps shape.
+  const args = ACTIONS[key].build(rel, detectPulsar(ctxFile.value.name))
+  cfgArgsText.value = JSON.stringify([{ id: key, tool: key, args }], null, 2)
+  cfgError.value = ''
+  cfgShow.value = true
+}
+
+async function runDirect() {
+  cfgError.value = ''
+  let steps: unknown
+  try {
+    steps = JSON.parse(cfgArgsText.value)
+  } catch (err) {
+    cfgError.value = `JSON 解析失败: ${(err as Error).message}`
+    return
+  }
+  if (!Array.isArray(steps) || steps.length === 0 || steps.some((x) => !x || typeof x.tool !== 'string')) {
+    cfgError.value = '格式应为 [{ "id": …, "tool": …, "args": {…} }]'
+    return
+  }
+  cfgShow.value = false
+  await store.executePlan(steps as PlanStep[], `${ACTIONS[cfgTool.value]?.label ?? cfgTool.value} · ${cfgFile.value}`)
+}
+
 
 async function openRoots() {
   rootsError.value = ''
@@ -222,6 +334,13 @@ function parseRootKey(key: string): { root: string; rel: string } | null {
   return { root: rest.slice(0, i), rel: rest.slice(i + 1) }
 }
 
+const nodeProps = ({ option }: { option: TreeOption }) => ({
+  onContextmenu: (e: MouseEvent) => {
+    if (option.is_dir || !store.projectId) return
+    openCtx(e, String(option.path), String(option.label))
+  },
+})
+
 async function loadDir(node: TreeOption): Promise<void> {
   // Key prefixes distinguish the two trees (naive-ui may not pass custom fields through, but always keeps keys)
   const key = String(node.key)
@@ -396,6 +515,7 @@ onMounted(async () => {
           children-field="children"
           :selected-keys="selectedKeys"
           :on-load="loadDir"
+          :node-props="nodeProps"
           @update:selected-keys="onSelect"
         />
         <div v-else class="empty-hint">没有可浏览的数据根。点上方「数据目录」添加。</div>
@@ -469,6 +589,34 @@ onMounted(async () => {
           <NButton size="small" type="primary" :disabled="!newRoot.trim()" @click="addRoot">添加</NButton>
         </div>
         <div v-if="rootsError" class="error">{{ rootsError }}</div>
+      </div>
+    </NModal>
+
+    <NDropdown
+      trigger="manual"
+      :show="ctxShow"
+      :x="ctxX"
+      :y="ctxY"
+      :options="ctxOptions"
+      placement="bottom-start"
+      @select="onCtxSelect"
+      @clickoutside="ctxShow = false"
+    />
+
+    <NModal v-model:show="cfgShow" preset="card" :title="`直达执行 · ${cfgTool}`" style="width: 560px">
+      <div class="form">
+        <div class="form-tip">
+          目标文件：<code class="ws-file-path">{{ cfgFile }}</code><br />
+          参数已按文件名预填（脉冲星名自动识别），可手改；确认后绕过模型直接执行，
+          过程会出现在对话与流程面板里。
+        </div>
+        <label>工具调用参数（JSON）</label>
+        <NInput v-model:value="cfgArgsText" type="textarea" :autosize="{ minRows: 6, maxRows: 16 }" />
+        <div v-if="cfgError" class="error">{{ cfgError }}</div>
+        <div class="form-actions">
+          <NButton size="small" @click="cfgShow = false">取消</NButton>
+          <NButton size="small" type="primary" :disabled="store.streaming" @click="runDirect">执行</NButton>
+        </div>
       </div>
     </NModal>
 

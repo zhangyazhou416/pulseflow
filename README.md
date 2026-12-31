@@ -91,4 +91,4 @@ managed from the UI without editing TOML.
 - [x] Inline editing of plan cards (adjust parameters before executing)
 - [x] Flow panel rendering from psrmcp `workflow_run` persisted state (workflow cards expand into per-step nodes, rebuilt from history)
 - [x] Domain-specific tool-result rendering: inline plots, catalog chips, quality badges
-- [ ] Direct file-panel actions that bypass the LLM
+- [x] Direct file-panel actions that bypass the LLM (right-click a file -> fold / quality / measure / RFI / standardize)
