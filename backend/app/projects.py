@@ -18,6 +18,7 @@ from . import config as app_config
 from .config import DATA_DIR, settings
 
 STORE_PATH = DATA_DIR / "projects.json"
+TOMBSTONES_PATH = DATA_DIR / "deleted_projects.json"
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".svg", ".gif", ".pdf"}
 TEXT_EXTS = {".md", ".txt", ".json", ".toml", ".log", ".yaml", ".yml", ".csv"}
 MAX_LIST_ENTRIES = 2000
@@ -31,6 +32,18 @@ def _read() -> dict[str, dict]:
 
 def _write(store: dict[str, dict]) -> None:
     STORE_PATH.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _load_tombstones() -> set[str]:
+    try:
+        return set(json.loads(TOMBSTONES_PATH.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return set()
+
+
+def _save_tombstones(t: set[str]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    TOMBSTONES_PATH.write_text(json.dumps(sorted(t), ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 PROJECT_NAME_MAX = 40  # same cap as psrmcp dataset names, keeps dirs/ids short
@@ -56,9 +69,13 @@ def _project_dir_name(name: str) -> str:
 
 
 def _scan_projects() -> dict[str, dict]:
-    """Scan derived project directories under projects/ on disk (identity source when projects.json is lost)."""
+    """Scan derived project directories under projects/ on disk (identity source when projects.json is lost).
+
+    Tombstoned (deleted) directories are skipped so they do not resurrect.
+    """
     ws = settings.workspace
     base = ws / "projects"
+    tomb = _load_tombstones()
     found: dict[str, dict] = {}
     if not base.is_dir():
         return found
@@ -67,7 +84,7 @@ def _scan_projects() -> dict[str, dict]:
     except OSError:
         return found
     for d in entries:
-        if not d.is_dir():
+        if not d.is_dir() or d.name in tomb:
             continue
         m = re.fullmatch(r"([0-9a-f]{6})_(.+)", d.name)
         if not m:
@@ -124,12 +141,13 @@ def purge_legacy_projects() -> None:
 
 def list_projects() -> list[dict]:
     store = _read()
+    tomb = _load_tombstones()
     found = _scan_projects()
-    missing = {k: v for k, v in found.items() if k not in store}
+    missing = {k: v for k, v in found.items() if k not in store and k not in tomb}
     if missing:
         store.update(missing)  # Backfill metadata for derived projects found on disk (ids recompute deterministically)
         _write(store)
-    return sorted(store.values(), key=lambda p: p["created_at"])
+    return sorted((p for k, p in store.items() if k not in tomb), key=lambda p: p["created_at"])
 
 
 def create_project(name: str) -> dict:
@@ -147,6 +165,9 @@ def create_project(name: str) -> dict:
     pid = _project_dir_name(name)
     root = ws / "projects" / pid
     store = _read()
+    tomb = _load_tombstones()
+    tomb.discard(pid)  # Recreating the same-named project revives it (clears the tombstone)
+    _save_tombstones(tomb)
     if pid in store and Path(store[pid]["workspace"]).is_dir():
         return store[pid]  # Same-named project already exists: same dir/id, reuse it
     root.mkdir(parents=True, exist_ok=True)
@@ -200,6 +221,11 @@ def delete_project(project_id: str, purge_processed: bool = True) -> list[str]:
     store = _read()
     project = store.pop(project_id, None)
     _write(store)
+    # Tombstone the id so the surviving directory (user data is preserved) is not
+    # resurrected by the disk scan; creating the same-named project clears it.
+    tomb = _load_tombstones()
+    tomb.add(project_id)
+    _save_tombstones(tomb)
     removed: list[str] = []
     if not project or not purge_processed:
         return removed
